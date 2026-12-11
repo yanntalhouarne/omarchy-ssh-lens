@@ -36,8 +36,10 @@ Item {
   property string doctorTarget: ""
   property var doctorResult: null
   property var networkDevices: []
-  property var ztInfo: ({ hasToken: false, hasInterface: false, networkCount: 0, error: "" })
+  property var ztInfo: ({ hasToken: false, hasInterface: false, hasBinary: false, networkCount: 0, error: "" })
   property var tsInfo: ({ available: false, peerCount: 0 })
+  property var nbInfo: ({ available: false, peerCount: 0 })
+  property var wgInfo: ({ available: false, interfaces: [], peerCount: 0 })
   property string defaultNetUser: ""
   property var deviceUsersMap: ({})
   property string pastedZtToken: ""
@@ -102,7 +104,9 @@ Item {
 
   readonly property var filteredHosts: Model.filterAndSortHosts(hosts, searchQuery, hostFilter, favoritesMap)
   readonly property var filteredNetDevices: Model.filterNetworkDevices(networkDevices, "", netSourceFilter, netSshOnly)
+  readonly property var netSourceChips: Model.buildNetworkSourceChips(networkDevices, ztInfo, tsInfo, nbInfo, wgInfo, strings.t("filter.all"))
   readonly property var suggestedUsers: Model.collectSuggestedUsers(hosts, deviceUsersMap, defaultNetUser)
+  readonly property bool ztPresent: Boolean(ztInfo && (ztInfo.hasToken || ztInfo.hasInterface || ztInfo.hasBinary))
   readonly property bool ztHasToken: Boolean(ztInfo && ztInfo.hasToken)
   readonly property bool ztSetupVisible: showZtSetup || (!ztHasToken && Boolean(ztInfo && ztInfo.hasInterface) && !ztBannerDismissed)
   readonly property var mergedTunnels: Model.mergeTunnelsWithActive(configTunnels, customTunnels, activeTunnels)
@@ -1243,20 +1247,15 @@ Item {
             Row {
               id: netFilterRow
               anchors.centerIn: parent
-              spacing: Style.space(2)
+              spacing: Style.space(popup.netSourceChips.length > 5 ? 1 : 2)
               Repeater {
-                model: [
-                  { id: "all",       label: strings.t("filter.all") },
-                  { id: "zerotier",  label: "ZeroTier" },
-                  { id: "tailscale", label: "Tailscale" },
-                  { id: "lan",       label: "LAN" }
-                ]
+                model: popup.netSourceChips
                 delegate: Rectangle {
                   id: nfBtn
                   required property var modelData
                   readonly property bool isSel: popup.netSourceFilter === modelData.id
                   radius: Math.max(1, popup._cardRadius() - 2)
-                  implicitWidth: nfTxt.implicitWidth + Style.space(8)
+                  implicitWidth: nfTxt.implicitWidth + Style.space(popup.netSourceChips.length > 5 ? 6 : 8)
                   implicitHeight: Style.space(20)
                   color: isSel ? Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.22) : "transparent"
 
@@ -1285,7 +1284,7 @@ Item {
             selected: popup.netSshOnly
             fontSize: Style.font.caption
             iconSize: Style.font.caption
-            horizontalPadding: Style.space(7)
+            horizontalPadding: Style.space(popup.netSourceChips.length > 5 ? 5 : 7)
             verticalPadding: Style.space(3)
             foreground: popup.fg
             accent: popup.accent
@@ -1296,7 +1295,7 @@ Item {
 
           // Compact default SSH user box for discovered unmanaged devices
           Rectangle {
-            implicitWidth: Style.space(96)
+            implicitWidth: Style.space(popup.netSourceChips.length > 5 ? 74 : 92)
             implicitHeight: Style.space(26)
             radius: popup._cardRadius()
             color: popup.inputBg
@@ -1341,6 +1340,7 @@ Item {
           }
 
           Button {
+            visible: popup.ztPresent
             text: "ZT API"
             iconText: popup.ztHasToken ? "󰄬" : "󰌋"
             selected: popup.showZtSetup
@@ -1576,7 +1576,7 @@ Item {
                   id: dCard
                   required property var modelData
                   readonly property bool isHot: dHover.hovered
-                  readonly property string srcLabel: modelData.source === "zerotier" ? "ZeroTier" : (modelData.source === "tailscale" ? "Tailscale" : "LAN")
+                  readonly property string srcLabel: Model.networkSourceLabel(modelData.source)
                   readonly property string effectiveUser: Model.resolveDeviceUser(modelData, popup.deviceUsersMap, netUserInput.text.trim() || popup.defaultNetUser)
 
                   width: netCol.width

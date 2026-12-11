@@ -97,7 +97,16 @@ test("buildNetworkConnectArgs and filterNetworkDevices handle alias matching and
   const all = [...M.filterNetworkDevices(demo.network.devices, "", "all", false)]
   assert.equal(all.length, 4)
   const ztSsh = [...M.filterNetworkDevices(demo.network.devices, "", "zerotier", true)]
-  assert.equal(ztSsh.length, 2)
+  assert.equal(ztSsh.length, 1)
+  const nbSsh = [...M.filterNetworkDevices(demo.network.devices, "", "netbird", true)]
+  assert.equal(nbSsh.length, 1)
+  assert.equal(nbSsh[0].name, "dev-vm")
+
+  // Adaptive source chips only include active/installed providers
+  const chipsAll = [...M.buildNetworkSourceChips(demo.network.devices, demo.network.zerotier, demo.network.tailscale, demo.network.netbird, demo.network.wireguard, "All")]
+  assert.deepEqual(chipsAll.map((c) => c.id), ["all", "zerotier", "tailscale", "netbird", "lan"])
+  const chipsOnlyTs = [...M.buildNetworkSourceChips([], { hasToken: false, hasInterface: false, hasBinary: false }, { available: true }, { available: false }, { available: false }, "All")]
+  assert.deepEqual(chipsOnlyTs.map((c) => c.id), ["all", "tailscale", "lan"])
 
   // Matched ~/.ssh/config alias takes precedence when user matches
   const matched = [...M.buildNetworkConnectArgs(demo.network.devices[0], "pi")]
@@ -112,7 +121,7 @@ test("buildNetworkConnectArgs and filterNetworkDevices handle alias matching and
   assert.deepEqual(hostOverride, ["xdg-terminal-exec", "ssh", "-l", "admin", "--", "pve-lab"])
 
   // Per-device remembered user storage & priority resolution
-  const saved = M.setDeviceUser("{}", "10.243.254.15", "ubuntu")
+  const saved = M.setDeviceUser("{}", "100.64.0.5", "ubuntu")
   const userMap = M.parseDeviceUsers(saved)
   assert.equal(M.resolveDeviceUser(demo.network.devices[1], userMap, "yann"), "ubuntu")
   assert.equal(M.resolveDeviceUser(demo.network.devices[0], userMap, "yann"), "pi")
@@ -125,7 +134,7 @@ test("buildNetworkConnectArgs and filterNetworkDevices handle alias matching and
 
   // Unmatched discovered IP uses chosen user
   const direct = [...M.buildNetworkConnectArgs(demo.network.devices[1], "yann")]
-  assert.deepEqual(direct, ["xdg-terminal-exec", "ssh", "-l", "yann", "--", "10.243.254.15"])
+  assert.deepEqual(direct, ["xdg-terminal-exec", "ssh", "-l", "yann", "--", "100.64.0.5"])
 
   // Reject malicious IP/flag injection
   assert.equal(M.buildNetworkConnectArgs({ ip: "-oProxyCommand=evil" }, "yann"), null)

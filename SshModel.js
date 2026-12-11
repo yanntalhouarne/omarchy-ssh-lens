@@ -531,6 +531,37 @@ function filterNetworkDevices(devices, query, sourceFilter, sshOnly) {
   return out
 }
 
+function buildNetworkSourceChips(devices, ztInfo, tsInfo, nbInfo, wgInfo, allLabel) {
+  var chips = [{ id: "all", label: allLabel || "All" }]
+  var hasSrc = {}
+  var list = toArray(devices)
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].source) hasSrc[list[i].source] = true
+  }
+  if (hasSrc.zerotier || (ztInfo && (ztInfo.hasToken || ztInfo.hasInterface || ztInfo.hasBinary))) {
+    chips.push({ id: "zerotier", label: "ZeroTier" })
+  }
+  if (hasSrc.tailscale || (tsInfo && tsInfo.available)) {
+    chips.push({ id: "tailscale", label: "Tailscale" })
+  }
+  if (hasSrc.netbird || (nbInfo && nbInfo.available)) {
+    chips.push({ id: "netbird", label: "NetBird" })
+  }
+  if (hasSrc.wireguard || (wgInfo && wgInfo.available)) {
+    chips.push({ id: "wireguard", label: "WireGuard" })
+  }
+  chips.push({ id: "lan", label: "LAN" })
+  return chips
+}
+
+function networkSourceLabel(source) {
+  if (source === "zerotier") return "ZeroTier"
+  if (source === "tailscale") return "Tailscale"
+  if (source === "netbird") return "NetBird"
+  if (source === "wireguard") return "WireGuard"
+  return "LAN"
+}
+
 function formatUptime(sec) {
   var s = Math.max(0, Math.floor(Number(sec) || 0))
   if (s < 60) return s + "s"
@@ -630,11 +661,13 @@ function buildDemoState() {
     },
     network: {
       defaultUser: "yann",
-      zerotier: { hasToken: true, hasInterface: true, networkCount: 1, error: "" },
+      zerotier: { hasToken: true, hasInterface: true, hasBinary: true, networkCount: 1, error: "" },
       tailscale: { available: true, peerCount: 1 },
+      netbird: { available: true, peerCount: 1 },
+      wireguard: { available: false, interfaces: [], peerCount: 0 },
       devices: [
         { id: "zt:10.243.120.130", name: "ha-coap-pi", ip: "10.243.120.130", port: 22, source: "zerotier", sourceDetail: "Home ZeroTier", nodeId: "a1b2c3d4e5", os: "", online: true, sshOpen: true, latencyMs: 11, banner: "SSH-2.0-OpenSSH_9.2p1", matchedAlias: "ha-coap", matchedUser: "pi" },
-        { id: "zt:10.243.254.15",  name: "yann-workstation", ip: "10.243.254.15", port: 22, source: "zerotier", sourceDetail: "Home ZeroTier", nodeId: "f6e5d4c3b2", os: "", online: true, sshOpen: true, latencyMs: 4, banner: "SSH-2.0-OpenSSH_9.9", matchedAlias: "", matchedUser: "" },
+        { id: "nb:100.64.0.5",     name: "dev-vm", ip: "100.64.0.5", port: 22, source: "netbird", sourceDetail: "NetBird (P2P)", nodeId: "", os: "", online: true, sshOpen: true, latencyMs: 9, banner: "SSH-2.0-OpenSSH_9.9", matchedAlias: "", matchedUser: "" },
         { id: "ts:100.88.14.22",   name: "prod-api", ip: "100.88.14.22", port: 2222, source: "tailscale", sourceDetail: "Tailscale (linux)", nodeId: "", os: "linux", online: true, sshOpen: true, latencyMs: 18, banner: "SSH-2.0-OpenSSH_9.9", matchedAlias: "prod-api", matchedUser: "deploy" },
         { id: "zt:10.243.232.9",   name: "nas-backup", ip: "10.243.232.9", port: 22, source: "zerotier", sourceDetail: "Home ZeroTier", nodeId: "9988776655", os: "", online: true, sshOpen: false, latencyMs: -1, banner: "", matchedAlias: "", matchedUser: "" }
       ]

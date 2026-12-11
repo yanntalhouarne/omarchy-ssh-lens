@@ -52,8 +52,10 @@ BarWidget {
   property string doctorTarget: ""
   property var doctorResult: null
   property var networkDevices: []
-  property var ztInfo: ({ hasToken: false, hasInterface: false, networkCount: 0, error: "" })
+  property var ztInfo: ({ hasToken: false, hasInterface: false, hasBinary: false, networkCount: 0, error: "" })
   property var tsInfo: ({ available: false, peerCount: 0 })
+  property var nbInfo: ({ available: false, peerCount: 0 })
+  property var wgInfo: ({ available: false, interfaces: [], peerCount: 0 })
   property string detectedDefaultUser: ""
   property string startingTunnelId: ""
   property string pastedZtToken: ""
@@ -81,6 +83,8 @@ BarWidget {
   readonly property var effectiveNetworkDevices: (demoMode && _demoBundle && _demoBundle.network) ? _demoBundle.network.devices : networkDevices
   readonly property var effectiveZtInfo: (demoMode && _demoBundle && _demoBundle.network) ? _demoBundle.network.zerotier : ztInfo
   readonly property var effectiveTsInfo: (demoMode && _demoBundle && _demoBundle.network) ? _demoBundle.network.tailscale : tsInfo
+  readonly property var effectiveNbInfo: (demoMode && _demoBundle && _demoBundle.network) ? _demoBundle.network.netbird : nbInfo
+  readonly property var effectiveWgInfo: (demoMode && _demoBundle && _demoBundle.network) ? _demoBundle.network.wireguard : wgInfo
   readonly property string effectiveDefaultUser: configuredNetUser || ((demoMode && _demoBundle && _demoBundle.network) ? _demoBundle.network.defaultUser : detectedDefaultUser)
 
   readonly property int sessionCount: Model.toArray(effectiveSessions).length
@@ -552,6 +556,8 @@ BarWidget {
           root.networkDevices = d.devices || []
           if (d.zerotier) root.ztInfo = d.zerotier
           if (d.tailscale) root.tsInfo = d.tailscale
+          if (d.netbird) root.nbInfo = d.netbird
+          if (d.wireguard) root.wgInfo = d.wireguard
           if (d.defaultUser) root.detectedDefaultUser = String(d.defaultUser)
         }
       } catch (e) {}
@@ -828,6 +834,8 @@ BarWidget {
       networkDevices: root.effectiveNetworkDevices
       ztInfo: root.effectiveZtInfo
       tsInfo: root.effectiveTsInfo
+      nbInfo: root.effectiveNbInfo
+      wgInfo: root.effectiveWgInfo
       defaultNetUser: root.effectiveDefaultUser
       deviceUsersMap: root.deviceUsersMap
       pastedZtToken: root.pastedZtToken

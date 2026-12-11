@@ -180,6 +180,37 @@ class SshHelperTest(unittest.TestCase):
         self.assertEqual(len(av_devs), 1)
         self.assertEqual(av_devs[0]["port"], 2222)
 
+        # NetBird peers: connected-only, CIDR stripped, self excluded
+        nb_json = json.dumps({
+            "fqdn": "laptop.netbird.cloud",
+            "netbirdIp": "100.64.0.2/16",
+            "peers": {
+                "total": 3,
+                "connected": 1,
+                "details": [
+                    {"fqdn": "dev-vm.netbird.cloud", "netbirdIp": "100.64.0.5/32", "status": "Connected", "connectionType": "P2P"},
+                    {"fqdn": "offline-vm.netbird.cloud", "netbirdIp": "100.64.0.8", "status": "Disconnected", "connectionType": "-"},
+                    {"fqdn": "laptop.netbird.cloud", "netbirdIp": "100.64.0.2", "status": "Connected", "connectionType": "P2P"},
+                ],
+            },
+        })
+        nb_devs = SH.parse_netbird_peers(nb_json, self_ips)
+        self.assertEqual(len(nb_devs), 1)
+        self.assertEqual(nb_devs[0]["name"], "dev-vm")
+        self.assertEqual(nb_devs[0]["ip"], "100.64.0.5")
+        self.assertEqual(nb_devs[0]["source"], "netbird")
+
+        # WireGuard /32 routes: wg* single-host peers only
+        wg_json = json.dumps([
+            {"dst": "10.8.0.2", "dev": "wg0"},
+            {"dst": "10.8.0.3/32", "dev": "wg0"},
+            {"dst": "10.8.0.0/24", "dev": "wg0"},
+            {"dst": "192.168.1.5", "dev": "wlP4p1s0"},
+        ])
+        wg_devs = SH.parse_wireguard_routes(wg_json, self_ips)
+        self.assertEqual([w["ip"] for w in wg_devs], ["10.8.0.2", "10.8.0.3"])
+        self.assertTrue(all(w["source"] == "wireguard" for w in wg_devs))
+
     def test_live_cli_status_and_invalid_tunnel_rejected(self) -> None:
         res = subprocess.run(
             [sys.executable, "-B", str(HELPER_PATH), "status"],

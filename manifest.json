@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "author": "Yann Talhouarne",
   "license": "MIT",
-  "description": "SSH host picker, live reachability, port-forward tunnels, ssh-agent status, and zero-password diagnostics for Omarchy",
+  "description": "SSH host picker, live reachability, mesh VPN & LAN discovery, port-forward tunnels, and zero-password diagnostics for Omarchy",
   "homepage": "https://github.com/yanntalhouarne/omarchy-ssh-lens",
   "repository": "https://github.com/yanntalhouarne/omarchy-ssh-lens",
   "kinds": [
@@ -65,7 +65,7 @@
         "key": "defaultNetUser",
         "type": "string",
         "label": "Default SSH user for discovered devices",
-        "description": "Username used when connecting to newly discovered ZeroTier, Tailscale, or LAN devices not yet in ~/.ssh/config. Leave empty to use your local username.",
+        "description": "Username used when connecting to newly discovered ZeroTier, Tailscale, NetBird, WireGuard, or LAN devices not yet in ~/.ssh/config. Leave empty to use your local username.",
         "defaultValue": ""
       },
       {

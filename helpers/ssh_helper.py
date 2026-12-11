@@ -1356,12 +1356,13 @@ def parse_zerotier_members(
     return out
 
 
-def _get_local_ips_and_zt_iface() -> tuple[set[str], bool]:
+def _get_local_ips_and_interfaces() -> tuple[set[str], bool, list[str]]:
     self_ips: set[str] = {"127.0.0.1", "::1"}
     has_zt = False
+    wg_ifaces: list[str] = []
     ip_bin = shutil.which("ip")
     if not ip_bin:
-        return self_ips, has_zt
+        return self_ips, has_zt, wg_ifaces
     try:
         res = subprocess.run([ip_bin, "-j", "addr"], capture_output=True, text=True, timeout=2.0, check=False)
         if res.returncode == 0 and res.stdout.strip():
@@ -1370,13 +1371,15 @@ def _get_local_ips_and_zt_iface() -> tuple[set[str], bool]:
                 ifname = str(iface.get("ifname", ""))
                 if ifname.startswith("zt"):
                     has_zt = True
+                elif ifname.startswith("wg"):
+                    wg_ifaces.append(ifname)
                 for info in iface.get("addr_info", []) or []:
                     loc = str(info.get("local", "")).strip()
                     if loc:
                         self_ips.add(loc)
     except (OSError, subprocess.SubprocessError, ValueError):
         pass
-    return self_ips, has_zt
+    return self_ips, has_zt, wg_ifaces
 
 
 def parse_ip_neighbors(raw_json: str, self_ips: set[str]) -> list[dict[str, Any]]:
@@ -1469,7 +1472,17 @@ def parse_tailscale_peers(raw_json: str, self_ips: set[str]) -> list[dict[str, A
         data = json.loads(raw_json or "{}")
     except ValueError:
         return out
-    peers = data.get("Peer") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return out
+    self_node = data.get("Self")
+    local_ips = set(self_ips)
+    if isinstance(self_node, dict):
+        for s_ip in (self_node.get("TailscaleIPs") or []):
+            s = str(s_ip or "").strip()
+            if s:
+                local_ips.add(s)
+    tailnet = clean_text(data.get("MagicDNSSuffix") or "", 48)
+    peers = data.get("Peer")
     if not isinstance(peers, dict):
         return out
     for peer in peers.values():
@@ -1485,21 +1498,124 @@ def parse_tailscale_peers(raw_json: str, self_ips: set[str]) -> list[dict[str, A
                     break
             except ValueError:
                 continue
-        if not chosen or chosen in self_ips:
+        if not chosen or chosen in local_ips:
             continue
-        name = clean_text(peer.get("HostName") or str(peer.get("DNSName", "")).split(".")[0] or chosen, 48)
+        dns_short = str(peer.get("DNSName") or "").rstrip(".").split(".")[0]
+        name = clean_text(peer.get("HostName") or dns_short or chosen, 48)
         os_name = clean_text(peer.get("OS") or "", 24)
+        detail = f"Tailscale ({os_name})" if os_name else (tailnet or "Tailscale")
         out.append({
             "id": f"ts:{chosen}",
             "name": name,
             "ip": chosen,
             "port": 22,
             "source": "tailscale",
-            "sourceDetail": f"Tailscale ({os_name})" if os_name else "Tailscale",
+            "sourceDetail": detail,
             "nodeId": "",
             "os": os_name,
             "online": True,
             "passive": False,
+        })
+    return out
+
+
+def parse_netbird_peers(raw_json: str, self_ips: set[str]) -> list[dict[str, Any]]:
+    """Parse `netbird status --json` into online/connected NetBird mesh peers."""
+    out: list[dict[str, Any]] = []
+    try:
+        data = json.loads(raw_json or "{}")
+    except ValueError:
+        return out
+    if not isinstance(data, dict):
+        return out
+    local_ips = set(self_ips)
+    self_nb = str(data.get("netbirdIp") or "").split("/", 1)[0].strip()
+    if self_nb:
+        local_ips.add(self_nb)
+
+    peers_obj = data.get("peers")
+    details = peers_obj.get("details") if isinstance(peers_obj, dict) else None
+    if not isinstance(details, list):
+        return out
+    seen: set[str] = set()
+    for peer in details:
+        if not isinstance(peer, dict):
+            continue
+        status = str(peer.get("status") or "").strip().lower()
+        if status != "connected":
+            continue
+        raw_ip = str(peer.get("netbirdIp") or "").split("/", 1)[0].strip()
+        if not raw_ip or raw_ip in local_ips or raw_ip in seen:
+            continue
+        try:
+            ipaddress.ip_address(raw_ip)
+        except ValueError:
+            continue
+        seen.add(raw_ip)
+        fqdn = clean_text(str(peer.get("fqdn") or "").rstrip("."), 64)
+        short_name = clean_text(fqdn.split(".")[0] if fqdn else raw_ip, 48)
+        conn_type = clean_text(peer.get("connectionType") or "", 16)
+        detail = f"NetBird ({conn_type})" if (conn_type and conn_type != "-") else "NetBird"
+        out.append({
+            "id": f"nb:{raw_ip}",
+            "name": short_name or raw_ip,
+            "ip": raw_ip,
+            "port": 22,
+            "source": "netbird",
+            "sourceDetail": detail,
+            "nodeId": "",
+            "os": "",
+            "online": True,
+            "passive": False,
+        })
+    return out
+
+
+def parse_wireguard_routes(raw_json: str, self_ips: set[str]) -> list[dict[str, Any]]:
+    """Extract passive /32 WireGuard peer host routes from `ip -j route show` (unprivileged)."""
+    out: list[dict[str, Any]] = []
+    try:
+        arr = json.loads(raw_json or "[]")
+    except ValueError:
+        return out
+    if not isinstance(arr, list):
+        return out
+    seen: set[str] = set()
+    for route in arr:
+        if not isinstance(route, dict):
+            continue
+        dev = str(route.get("dev") or "").strip()
+        if not dev.startswith("wg"):
+            continue
+        dst = str(route.get("dst") or "").strip()
+        # Accept explicit single-host peer routes (`10.8.0.2` or `10.8.0.2/32`)
+        if "/" in dst:
+            host_part, prefix = dst.split("/", 1)
+            if prefix != "32":
+                continue
+            dst_ip = host_part
+        else:
+            dst_ip = dst
+        if not dst_ip or dst_ip in self_ips or dst_ip in seen:
+            continue
+        try:
+            ip_obj = ipaddress.ip_address(dst_ip)
+            if not isinstance(ip_obj, ipaddress.IPv4Address) or ip_obj.is_multicast or ip_obj.is_loopback:
+                continue
+        except ValueError:
+            continue
+        seen.add(dst_ip)
+        out.append({
+            "id": f"wg:{dst_ip}",
+            "name": dst_ip,
+            "ip": dst_ip,
+            "port": 22,
+            "source": "wireguard",
+            "sourceDetail": f"WireGuard ({dev})",
+            "nodeId": "",
+            "os": "",
+            "online": True,
+            "passive": True,
         })
     return out
 
@@ -1581,18 +1697,26 @@ def _resolve_ip_hostname(ip: str, source: str, etc_hosts: dict[str, str]) -> str
 
 
 def cmd_network_scan(timeout_ms: int, bookmarks_json: str = "", token_path: str = ZT_TOKEN_PATH) -> dict[str, Any]:
-    """Discover online ZeroTier, Tailscale, and LAN devices and probe SSH reachability."""
-    self_ips, has_zt_iface = _get_local_ips_and_zt_iface()
+    """Discover online ZeroTier, Tailscale/Headscale, NetBird, WireGuard, and LAN devices."""
+    self_ips, has_zt_iface, wg_ifaces = _get_local_ips_and_interfaces()
     zt_token = _read_zt_token(token_path)
-    zt_meta = {"hasToken": bool(zt_token), "hasInterface": has_zt_iface, "networkCount": 0, "error": ""}
+    zt_meta = {
+        "hasToken": bool(zt_token),
+        "hasInterface": has_zt_iface,
+        "hasBinary": bool(shutil.which("zerotier-cli")),
+        "networkCount": 0,
+        "error": "",
+    }
     ts_meta = {"available": bool(shutil.which("tailscale")), "peerCount": 0}
+    nb_meta = {"available": bool(shutil.which("netbird")), "peerCount": 0}
+    wg_meta = {"available": len(wg_ifaces) > 0, "interfaces": wg_ifaces[:4], "peerCount": 0}
 
     devices_by_ip: dict[str, dict[str, Any]] = {}
 
     def add_device(dev: dict[str, Any]) -> None:
         ip = dev["ip"]
         existing = devices_by_ip.get(ip)
-        # Prefer named / authoritative API sources over passive kernel neighbor IPs
+        # Prefer named / authoritative API sources over passive kernel neighbor/route IPs
         if existing is None or (existing.get("passive") and not dev.get("passive")):
             devices_by_ip[ip] = dev
 
@@ -1619,7 +1743,7 @@ def cmd_network_scan(timeout_ms: int, bookmarks_json: str = "", token_path: str 
                 for dev in parse_zerotier_members(net_name, members, self_ips):
                     add_device(dev)
 
-    # 2. Tailscale peers (zero-config when tailscale CLI is installed)
+    # 2. Tailscale / Headscale peers (zero-config when `tailscale` CLI is installed)
     ts_bin = shutil.which("tailscale")
     if ts_bin:
         try:
@@ -1632,7 +1756,33 @@ def cmd_network_scan(timeout_ms: int, bookmarks_json: str = "", token_path: str 
         except (OSError, subprocess.SubprocessError):
             pass
 
-    # 3. Local Avahi mDNS `_ssh._tcp`
+    # 3. NetBird peers (zero-config when `netbird` CLI is installed)
+    nb_bin = shutil.which("netbird")
+    if nb_bin:
+        try:
+            res = subprocess.run([nb_bin, "status", "--json"], capture_output=True, text=True, timeout=2.5, check=False)
+            if res.returncode == 0:
+                nb_devs = parse_netbird_peers(res.stdout, self_ips)
+                nb_meta["peerCount"] = len(nb_devs)
+                for dev in nb_devs:
+                    add_device(dev)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    # 4. WireGuard /32 peer routes (zero-sudo via `ip -j route show`)
+    ip_bin = shutil.which("ip")
+    if ip_bin and wg_ifaces:
+        try:
+            res = subprocess.run([ip_bin, "-j", "route", "show"], capture_output=True, text=True, timeout=1.5, check=False)
+            if res.returncode == 0:
+                wg_devs = parse_wireguard_routes(res.stdout, self_ips)
+                wg_meta["peerCount"] = len(wg_devs)
+                for dev in wg_devs:
+                    add_device(dev)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    # 5. Local Avahi mDNS `_ssh._tcp`
     avahi_bin = shutil.which("avahi-browse")
     if avahi_bin:
         try:
@@ -1643,8 +1793,7 @@ def cmd_network_scan(timeout_ms: int, bookmarks_json: str = "", token_path: str 
         except (OSError, subprocess.SubprocessError):
             pass
 
-    # 4. Passive kernel neighbors (`ip -j neigh show`) for local LAN + ZeroTier fallback
-    ip_bin = shutil.which("ip")
+    # 6. Passive kernel neighbors (`ip -j neigh show`) for local LAN + ZeroTier fallback
     if ip_bin:
         try:
             res = subprocess.run([ip_bin, "-j", "neigh", "show"], capture_output=True, text=True, timeout=1.5, check=False)
@@ -1711,7 +1860,7 @@ def cmd_network_scan(timeout_ms: int, bookmarks_json: str = "", token_path: str 
                     probe_ssh_banner,
                     d["ip"],
                     d["port"],
-                    vpn_timeout_sec if d.get("source") in ("zerotier", "tailscale") else base_timeout_sec,
+                    vpn_timeout_sec if d.get("source") in ("zerotier", "tailscale", "netbird", "wireguard") else base_timeout_sec,
                 ): d
                 for d in candidates
             }
@@ -1748,11 +1897,11 @@ def cmd_network_scan(timeout_ms: int, bookmarks_json: str = "", token_path: str 
         d.pop("passive", None)
         final_devices.append(d)
 
-    # Sort: SSH-open first, then ZeroTier/Tailscale before LAN, then name
-    src_rank = {"zerotier": 0, "tailscale": 1, "lan": 2}
+    # Sort: SSH-open first, then mesh VPNs before LAN, then name
+    src_rank = {"zerotier": 0, "tailscale": 1, "netbird": 2, "wireguard": 3, "lan": 4}
     final_devices.sort(key=lambda d: (
         0 if d.get("sshOpen") else 1,
-        src_rank.get(d.get("source", "lan"), 3),
+        src_rank.get(d.get("source", "lan"), 5),
         str(d.get("name", "")).lower(),
     ))
 
@@ -1766,6 +1915,8 @@ def cmd_network_scan(timeout_ms: int, bookmarks_json: str = "", token_path: str 
         "defaultUser": default_user,
         "zerotier": zt_meta,
         "tailscale": ts_meta,
+        "netbird": nb_meta,
+        "wireguard": wg_meta,
         "devices": final_devices,
     }
 

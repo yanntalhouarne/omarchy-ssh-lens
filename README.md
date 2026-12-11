@@ -12,9 +12,10 @@ A zero-password SSH host picker, port-forward tunnel manager, `ssh-agent` inspec
   - Resolves `~/.ssh/config` and `Include` globs using the real `ssh -G` engine so `ProxyJump`, `Port`, `User`, `IdentityFile`, and `Match` rules match terminal `ssh` exactly.
   - Non-intrusive TCP + SSH-2.0 banner reachability & latency (ms) probed only while the popup is open (no authentication attempt).
   - One-click **Connect** (in your Omarchy terminal), **SFTP** (`sftp` terminal or SFTP-capable file manager), **Copy `ssh` command** (stdin-only `wl-copy`), **Star/Pin**, **Resume Last**, and optional **Quick Bookmarks** stored in plugin settings so `~/.ssh/config` stays untouched.
-- **Network tab (Online ZeroTier, Tailscale & LAN discovery):**
+- **Network tab (Online ZeroTier, Tailscale / Headscale, NetBird, WireGuard & LAN discovery):**
   - **ZeroTier:** Connects over strict HTTPS to the ZeroTier Central API (`api.zerotier.com`, using a personal API token stored `0600` locally via stdin) to list only **online/authorized** devices with their real names and managed IPs—plus a zero-token passive fallback using local `zt*` kernel neighbors (`ip -j neigh`).
-  - **Tailscale & LAN:** Auto-detects online Tailscale peers (`tailscale status --json`) and LAN SSH devices (Avahi `_ssh._tcp` + active neighbors), runs a non-intrusive SSH-2.0 banner check on port 22, auto-matches `~/.ssh/config` aliases, lets you choose a per-session or remembered per-device username (`󰀄`), and connects or saves as a Quick Bookmark in one click.
+  - **Tailscale / Headscale & NetBird (zero-config):** Automatically reads online peers from `tailscale status --json` and `netbird status --json` whenever either CLI is installed—zero API tokens required.
+  - **WireGuard & LAN (zero-config):** Reads active `wg*` `/32` peer routes (`ip -j route show`), Avahi `_ssh._tcp` mDNS, and active LAN neighbors, resolves hostnames, runs a non-intrusive SSH-2.0 banner check on port 22, auto-matches `~/.ssh/config` aliases, remembers per-device SSH usernames (`󰀄`), and connects or saves as a Quick Bookmark in one click. Source filter chips adapt automatically to the networks present on your machine.
 - **Tunnels tab (Local, Remote & SOCKS5):**
   - Auto-discovers `LocalForward`, `RemoteForward`, and `DynamicForward` entries from `~/.ssh/config` alongside reusable saved tunnels.
   - One-click **Start / Stop** using non-interactive `BatchMode=yes` and `ExitOnForwardFailure=yes`, with live uptime, **Open in browser**, and **Copy endpoint** buttons.
