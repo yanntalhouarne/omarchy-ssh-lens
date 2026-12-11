@@ -104,6 +104,14 @@
   "connectAs.title": "Verbinden mit %1 als:",
   "connectAs.placeholder": "Benutzername…",
   "connectAs.quickUsers": "Schnell:",
-  "network.chooseUserTooltip": "SSH-Benutzername für %1 wählen (pro Gerät gespeichert)",
-  "network.countSummary": "%1 online · %2 mit SSH (scrollen für mehr)"
+  "network.chooseUserTooltip": "SSH-Benutzername & Port für %1 wählen (pro Gerät gespeichert)",
+  "network.countSummary": "%1 online · %2 mit SSH (scrollen für mehr)",
+  "network.noSshPortNum": "Port %1 geschlossen",
+  "hosts.groupTooltip": "Hosts in einklappbaren Gruppen anzeigen",
+  "hosts.groupOnline": "%1/%2 online",
+  "connectAs.portPlaceholder": "22",
+  "connectAs.portTooltip": "Benutzerdefinierter SSH-Port (pro Gerät gespeichert)",
+  "action.installKey": "Key installieren",
+  "action.installKeyTooltip": "ssh-copy-id im Terminal ausführen, um den öffentlichen Schlüssel zu installieren",
+  "toast.installKeyLaunched": "ssh-copy-id für %1 geöffnet"
 }

@@ -25,6 +25,9 @@ BarWidget {
   readonly property string customTunnelsRaw: String(setting("customTunnels", "[]") || "[]")
   readonly property string configuredNetUser: String(setting("defaultNetUser", "") || "")
   readonly property string deviceUsersRaw: String(setting("deviceUsers", "{}") || "{}")
+  readonly property string devicePortsRaw: String(setting("devicePorts", "{}") || "{}")
+  readonly property bool groupHosts: setting("groupHosts", false) === true
+  readonly property string collapsedGroupsRaw: String(setting("collapsedGroups", "") || "")
   readonly property int probeTimeoutMs: Math.max(400, Math.min(4000, Math.round(Number(setting("probeTimeoutMs", 1200)) || 1200)))
   readonly property bool showSessionPill: setting("showSessionPill", true) !== false
 
@@ -32,12 +35,14 @@ BarWidget {
   readonly property var customBookmarks: Model.parseCustomBookmarks(customBookmarksRaw)
   readonly property var customTunnels: Model.parseCustomTunnels(customTunnelsRaw)
   readonly property var deviceUsersMap: Model.parseDeviceUsers(deviceUsersRaw)
+  readonly property var devicePortsMap: Model.parseDevicePorts(devicePortsRaw)
+  readonly property var collapsedGroupsMap: Model.parseCollapsedGroups(collapsedGroupsRaw)
 
   // Live helper state
   property bool sshInstalled: true
   property string configPath: "~/.ssh/config"
   property bool configExists: true
-  property var toolsInfo: ({ ssh: true, sftp: true, sftpGui: "", terminal: true, editor: true })
+  property var toolsInfo: ({ ssh: true, sftp: true, sftpGui: "", sshCopyId: true, terminal: true, editor: true })
   property var agentInfo: ({ available: false, status: "unknown", keys: [] })
   property var hosts: []
   property var configTunnels: []
@@ -163,6 +168,9 @@ BarWidget {
     if (customBookmarksRaw && customBookmarksRaw !== "[]") {
       cmd.push("--bookmarks-json", customBookmarksRaw)
     }
+    if (devicePortsRaw && devicePortsRaw !== "{}") {
+      cmd.push("--device-ports-json", devicePortsRaw)
+    }
     networkProc.command = cmd
     networkProc.running = true
   }
@@ -219,19 +227,23 @@ BarWidget {
     _persistPatch({ defaultNetUser: clean })
   }
 
-  function connectNetworkDevice(dev, chosenUser, remember) {
+  function connectNetworkDevice(dev, chosenUser, chosenPort, remember) {
     if (!dev) return
     var effectiveU = Model.sanitizeUser(chosenUser) || Model.resolveDeviceUser(dev, deviceUsersMap, effectiveDefaultUser)
-    var argv = Model.buildNetworkConnectArgs(dev, effectiveU)
+    var effectiveP = Model.sanitizePort(chosenPort, 1, 65535) || Model.resolveDevicePort(dev, devicePortsMap)
+    var argv = Model.buildNetworkConnectArgs(dev, effectiveU, effectiveP)
     if (!argv) {
       _showToast(strings.t("error.invalidHost"), true)
       return
     }
-    if (remember && dev.ip && effectiveU) {
-      _persistPatch({ deviceUsers: Model.setDeviceUser(deviceUsersRaw, dev.ip, effectiveU) })
+    if (remember && dev.ip) {
+      var patch = {}
+      if (effectiveU) patch.deviceUsers = Model.setDeviceUser(deviceUsersRaw, dev.ip, effectiveU)
+      patch.devicePorts = Model.setDevicePort(devicePortsRaw, dev.ip, effectiveP)
+      _persistPatch(patch)
     }
     var targetName = dev.matchedAlias || dev.name || dev.ip
-    var label = effectiveU ? (effectiveU + "@" + targetName) : targetName
+    var label = (effectiveU ? (effectiveU + "@") : "") + targetName + (effectiveP !== 22 ? (":" + effectiveP) : "")
     if (demoMode) {
       _showToast(strings.t("toast.launched").arg(label), false)
       return
@@ -242,16 +254,65 @@ BarWidget {
     postActionTimer.restart()
   }
 
-  function saveNetworkDeviceBookmark(dev, fallbackUser) {
+  function saveNetworkDeviceBookmark(dev, fallbackUser, chosenPort) {
     if (!dev) return
     var u = Model.resolveDeviceUser(dev, deviceUsersMap, fallbackUser || effectiveDefaultUser)
+    var p = Model.sanitizePort(chosenPort, 1, 65535) || Model.resolveDevicePort(dev, devicePortsMap)
     addBookmark({
       label: dev.name || dev.ip,
       host: dev.ip,
       user: u,
-      port: dev.port || 22,
+      port: p || 22,
       proxyJump: ""
     })
+  }
+
+  function installSshKey(kind, item, overrideUser, overridePort) {
+    if (!item) return
+    var argv = null
+    var label = ""
+    if (kind === "network") {
+      var u = Model.sanitizeUser(overrideUser) || Model.resolveDeviceUser(item, deviceUsersMap, effectiveDefaultUser)
+      var p = Model.sanitizePort(overridePort, 1, 65535) || Model.resolveDevicePort(item, devicePortsMap)
+      argv = Model.buildNetworkCopyIdArgs(item, u, p)
+      if (item.ip) {
+        var patch = {}
+        if (u) patch.deviceUsers = Model.setDeviceUser(deviceUsersRaw, item.ip, u)
+        patch.devicePorts = Model.setDevicePort(devicePortsRaw, item.ip, p)
+        _persistPatch(patch)
+      }
+      label = (u ? (u + "@") : "") + (item.matchedAlias || item.name || item.ip)
+    } else if (kind === "doctor") {
+      var eff = item.effective || {}
+      var tgt = item.target || eff.hostname || ""
+      var isAlias = Boolean(item.target && eff.hostname && item.target !== eff.hostname)
+      argv = Model.buildCopyIdArgs(tgt, eff.user || "", isAlias ? 0 : (eff.port || 22), isAlias ? "" : (eff.proxyJump || ""), isAlias)
+      label = tgt
+    } else {
+      var ov = Model.sanitizeUser(overrideUser)
+      argv = Model.buildHostCopyIdArgs(item, ov)
+      label = ov ? (ov + "@" + item.alias) : (item.alias || item.hostname || "")
+    }
+    if (!argv) {
+      _showToast(strings.t("error.invalidHost"), true)
+      return
+    }
+    if (demoMode) {
+      _showToast(strings.t("toast.installKeyLaunched").arg(label), false)
+      return
+    }
+    Quickshell.execDetached(argv)
+    _showToast(strings.t("toast.installKeyLaunched").arg(label), false)
+    close()
+  }
+
+  function toggleGroupHosts() {
+    _persistPatch({ groupHosts: !groupHosts })
+  }
+
+  function toggleCollapsedGroup(groupKey) {
+    var next = Model.toggleCollapsedGroup(collapsedGroupsRaw, groupKey)
+    _persistPatch({ collapsedGroups: next })
   }
 
   function connectHost(host, overrideUser) {
@@ -838,6 +899,9 @@ BarWidget {
       wgInfo: root.effectiveWgInfo
       defaultNetUser: root.effectiveDefaultUser
       deviceUsersMap: root.deviceUsersMap
+      devicePortsMap: root.devicePortsMap
+      groupHosts: root.groupHosts
+      collapsedGroupsMap: root.collapsedGroupsMap
       pastedZtToken: root.pastedZtToken
       startingTunnelId: root.startingTunnelId
       toastText: root.toastText
@@ -855,8 +919,11 @@ BarWidget {
       onPasteZtTokenRequested: root.pasteZeroTierTokenFromClipboard()
       onOpenZtAccountRequested: root.openZeroTierAccountPage()
       onDefaultNetUserChangedReq: function(u) { root.setDefaultNetUser(u) }
-      onConnectNetworkDeviceRequested: function(dev, u, remember) { root.connectNetworkDevice(dev, u, remember) }
-      onSaveNetworkBookmarkRequested: function(dev, u) { root.saveNetworkDeviceBookmark(dev, u) }
+      onConnectNetworkDeviceRequested: function(dev, u, p, remember) { root.connectNetworkDevice(dev, u, p, remember) }
+      onSaveNetworkBookmarkRequested: function(dev, u, p) { root.saveNetworkDeviceBookmark(dev, u, p) }
+      onInstallKeyRequested: function(kind, item, u, p) { root.installSshKey(kind, item, u, p) }
+      onToggleGroupHostsRequested: root.toggleGroupHosts()
+      onToggleCollapsedGroupRequested: function(gk) { root.toggleCollapsedGroup(gk) }
       onEditConfigRequested: root.openConfigInEditor()
       onConnectRequested: function(host, overrideUser) { root.connectHost(host, overrideUser) }
       onSftpRequested: function(host) { root.openSftp(host) }

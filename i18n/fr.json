@@ -104,6 +104,14 @@
   "connectAs.title": "Connecter à %1 en tant que :",
   "connectAs.placeholder": "utilisateur…",
   "connectAs.quickUsers": "Rapide :",
-  "network.chooseUserTooltip": "Choisir l'utilisateur SSH pour %1 (mémorisé par appareil)",
-  "network.countSummary": "%1 en ligne · %2 avec SSH (défiler pour plus)"
+  "network.chooseUserTooltip": "Choisir l'utilisateur et le port SSH pour %1 (mémorisé par appareil)",
+  "network.countSummary": "%1 en ligne · %2 avec SSH (défiler pour plus)",
+  "network.noSshPortNum": "port %1 fermé",
+  "hosts.groupTooltip": "Regrouper les hôtes en sections repliables",
+  "hosts.groupOnline": "%1/%2 en ligne",
+  "connectAs.portPlaceholder": "22",
+  "connectAs.portTooltip": "Port SSH personnalisé (mémorisé par appareil)",
+  "action.installKey": "Installer la clé",
+  "action.installKeyTooltip": "Lancer ssh-copy-id dans le terminal pour installer votre clé publique",
+  "toast.installKeyLaunched": "ssh-copy-id ouvert pour %1"
 }

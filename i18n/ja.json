@@ -104,6 +104,14 @@
   "connectAs.title": "%1 へ接続するユーザー:",
   "connectAs.placeholder": "ユーザー名…",
   "connectAs.quickUsers": "候補:",
-  "network.chooseUserTooltip": "%1 の SSH ユーザー名を選択（端末ごとに記憶）",
-  "network.countSummary": "%1 オンライン · SSH %2件（スクロール可）"
+  "network.chooseUserTooltip": "%1 の SSH ユーザー名とポートを選択（端末ごとに記憶）",
+  "network.countSummary": "%1 オンライン · SSH %2件（スクロール可）",
+  "network.noSshPortNum": "ポート %1 閉じ",
+  "hosts.groupTooltip": "ホストを折りたたみ可能なグループで表示",
+  "hosts.groupOnline": "%1/%2 オンライン",
+  "connectAs.portPlaceholder": "22",
+  "connectAs.portTooltip": "カスタム SSH ポート（端末ごとに記憶）",
+  "action.installKey": "鍵をインストール",
+  "action.installKeyTooltip": "ターミナルで ssh-copy-id を実行して公開鍵をインストール",
+  "toast.installKeyLaunched": "%1 向けに ssh-copy-id を開きました"
 }

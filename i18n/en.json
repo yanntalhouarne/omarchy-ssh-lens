@@ -104,6 +104,14 @@
   "connectAs.title": "Connect to %1 as:",
   "connectAs.placeholder": "username…",
   "connectAs.quickUsers": "Quick:",
-  "network.chooseUserTooltip": "Choose SSH username for %1 (remembered per device)",
-  "network.countSummary": "%1 online · %2 with SSH (scroll for more)"
+  "network.chooseUserTooltip": "Choose SSH username & port for %1 (remembered per device)",
+  "network.countSummary": "%1 online · %2 with SSH (scroll for more)",
+  "network.noSshPortNum": "port %1 closed",
+  "hosts.groupTooltip": "Group hosts into collapsible sections",
+  "hosts.groupOnline": "%1/%2 online",
+  "connectAs.portPlaceholder": "22",
+  "connectAs.portTooltip": "Custom SSH port (remembered per device)",
+  "action.installKey": "Install Key",
+  "action.installKeyTooltip": "Run ssh-copy-id in terminal to install your public key",
+  "toast.installKeyLaunched": "Opened ssh-copy-id for %1"
 }

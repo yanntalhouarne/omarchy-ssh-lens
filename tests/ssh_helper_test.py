@@ -41,6 +41,7 @@ class SshHelperTest(unittest.TestCase):
             os.chmod(bad_key, 0o644)
 
             (ssh_dir / "config").write_text(
+                f"# @group Homelab\n"
                 f"Host pve-lab\n"
                 f"  HostName 192.168.1.10\n"
                 f"  User root\n"
@@ -65,6 +66,8 @@ class SshHelperTest(unittest.TestCase):
             self.assertEqual(aliases, ["pve-lab", "prod-api"])
 
             by_alias = {h["alias"]: h for h in hosts}
+            self.assertEqual(by_alias["pve-lab"]["group"], "Homelab")
+            self.assertEqual(by_alias["prod-api"]["group"], "Work")
             self.assertEqual(by_alias["prod-api"]["port"], 2222)
             self.assertEqual(by_alias["prod-api"]["forwards"][0]["mode"], "dynamic")
             self.assertEqual(by_alias["pve-lab"]["forwards"][0]["localPort"], 8006)
@@ -210,6 +213,15 @@ class SshHelperTest(unittest.TestCase):
         wg_devs = SH.parse_wireguard_routes(wg_json, self_ips)
         self.assertEqual([w["ip"] for w in wg_devs], ["10.8.0.2", "10.8.0.3"])
         self.assertTrue(all(w["source"] == "wireguard" for w in wg_devs))
+
+        # Per-device custom port parsing rejects bad hosts and out-of-range ports
+        ports = SH.parse_device_ports_arg(json.dumps({
+            "10.243.120.130": 2222,
+            "-evil": 2222,
+            "10.0.0.5": 99999,
+            "10.0.0.6": "notaport",
+        }))
+        self.assertEqual(ports, {"10.243.120.130": 2222})
 
     def test_live_cli_status_and_invalid_tunnel_rejected(self) -> None:
         res = subprocess.run(

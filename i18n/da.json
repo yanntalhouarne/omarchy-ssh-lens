@@ -104,6 +104,14 @@
   "connectAs.title": "Forbind til %1 som:",
   "connectAs.placeholder": "brugernavn…",
   "connectAs.quickUsers": "Hurtig:",
-  "network.chooseUserTooltip": "Vælg SSH-brugernavn til %1 (huskes pr. enhed)",
-  "network.countSummary": "%1 online · %2 med SSH (rul for flere)"
+  "network.chooseUserTooltip": "Vælg SSH-brugernavn og port til %1 (huskes pr. enhed)",
+  "network.countSummary": "%1 online · %2 med SSH (rul for flere)",
+  "network.noSshPortNum": "port %1 lukket",
+  "hosts.groupTooltip": "Gruppér værter i sammenklappelige sektioner",
+  "hosts.groupOnline": "%1/%2 online",
+  "connectAs.portPlaceholder": "22",
+  "connectAs.portTooltip": "Brugerdefineret SSH-port (huskes pr. enhed)",
+  "action.installKey": "Installér nøgle",
+  "action.installKeyTooltip": "Kør ssh-copy-id i terminalen for at installere din offentlige nøgle",
+  "toast.installKeyLaunched": "Åbnede ssh-copy-id for %1"
 }

@@ -42,6 +42,9 @@ Item {
   property var wgInfo: ({ available: false, interfaces: [], peerCount: 0 })
   property string defaultNetUser: ""
   property var deviceUsersMap: ({})
+  property var devicePortsMap: ({})
+  property bool groupHosts: false
+  property var collapsedGroupsMap: ({})
   property string pastedZtToken: ""
   property string startingTunnelId: ""
   property string toastText: ""
@@ -78,8 +81,11 @@ Item {
   signal pasteZtTokenRequested()
   signal openZtAccountRequested()
   signal defaultNetUserChangedReq(string user)
-  signal connectNetworkDeviceRequested(var dev, string user, bool remember)
-  signal saveNetworkBookmarkRequested(var dev, string user)
+  signal connectNetworkDeviceRequested(var dev, string user, int port, bool remember)
+  signal saveNetworkBookmarkRequested(var dev, string user, int port)
+  signal installKeyRequested(string kind, var item, string overrideUser, int overridePort)
+  signal toggleGroupHostsRequested()
+  signal toggleCollapsedGroupRequested(string groupKey)
   signal startTunnelRequested(var tun)
   signal stopTunnelRequested(int pid, int startTime, string label)
   signal addTunnelRequested(var entry)
@@ -103,6 +109,9 @@ Item {
   readonly property color inputBg: Qt.rgba(fg.r, fg.g, fg.b, 0.06)
 
   readonly property var filteredHosts: Model.filterAndSortHosts(hosts, searchQuery, hostFilter, favoritesMap)
+  readonly property var hostListBundle: Model.buildHostListItems(filteredHosts, groupHosts, collapsedGroupsMap, searchQuery)
+  readonly property var hostRows: hostListBundle ? hostListBundle.rows : []
+  readonly property var visibleHosts: hostListBundle ? hostListBundle.visibleHosts : []
   readonly property var filteredNetDevices: Model.filterNetworkDevices(networkDevices, "", netSourceFilter, netSshOnly)
   readonly property var netSourceChips: Model.buildNetworkSourceChips(networkDevices, ztInfo, tsInfo, nbInfo, wgInfo, strings.t("filter.all"))
   readonly property var suggestedUsers: Model.collectSuggestedUsers(hosts, deviceUsersMap, defaultNetUser)
@@ -141,18 +150,21 @@ Item {
     armedDisconnectPid = 0
   }
 
-  function openConnectAs(kind, item, currentUser) {
+  function openConnectAs(kind, item, currentUser, currentPort) {
     if (!item) return
     var title = kind === "network"
       ? (item.matchedAlias || item.name || item.ip)
       : (item.alias || item.hostname)
+    var p = Model.sanitizePort(currentPort, 1, 65535) || Model.sanitizePort(item.port, 1, 65535) || 22
     connectAsTarget = {
       kind: kind,
       item: item,
       title: String(title || "host"),
-      defaultUser: String(currentUser || "")
+      defaultUser: String(currentUser || ""),
+      defaultPort: p
     }
     connectAsInput.text = String(currentUser || "")
+    connectAsPortInput.text = String(p)
     Qt.callLater(function() {
       if (popup.connectAsTarget !== null) {
         connectAsInput.forceActiveFocus()
@@ -165,12 +177,22 @@ Item {
     var tgt = connectAsTarget
     if (!tgt) return
     var u = String(chosenUser || "").trim()
+    var p = Model.sanitizePort(connectAsPortInput.text, 1, 65535) || tgt.defaultPort || 22
     connectAsTarget = null
     if (tgt.kind === "network") {
-      connectNetworkDeviceRequested(tgt.item, u, true)
+      connectNetworkDeviceRequested(tgt.item, u, p, true)
     } else {
       connectRequested(tgt.item, u)
     }
+  }
+
+  function submitConnectAsInstallKey(chosenUser) {
+    var tgt = connectAsTarget
+    if (!tgt) return
+    var u = String(chosenUser || "").trim()
+    var p = Model.sanitizePort(connectAsPortInput.text, 1, 65535) || tgt.defaultPort || 22
+    connectAsTarget = null
+    installKeyRequested(tgt.kind, tgt.item, u, p)
   }
 
   Timer {
@@ -186,8 +208,8 @@ Item {
     }
   }
 
-  onFilteredHostsChanged: {
-    if (selectedIndex >= filteredHosts.length) selectedIndex = Math.max(0, filteredHosts.length - 1)
+  onVisibleHostsChanged: {
+    if (selectedIndex >= visibleHosts.length) selectedIndex = Math.max(0, visibleHosts.length - 1)
   }
 
   onOpenChanged: {
@@ -236,7 +258,7 @@ Item {
           popup.closeRequested()
         }
         event.accepted = true
-      } else if (!searchInput.activeFocus && !connectAsInput.activeFocus && !netUserInput.activeFocus && !ztTokenInput.activeFocus && !bmLabelInput.activeFocus && !bmHostInput.activeFocus && !bmUserInput.activeFocus && !bmPortInput.activeFocus && !tunLabelInput.activeFocus && !tunHostInput.activeFocus && !tunLocalPortInput.activeFocus && !tunRemoteHostInput.activeFocus && !tunRemotePortInput.activeFocus) {
+      } else if (!searchInput.activeFocus && !connectAsInput.activeFocus && !connectAsPortInput.activeFocus && !netUserInput.activeFocus && !ztTokenInput.activeFocus && !bmLabelInput.activeFocus && !bmHostInput.activeFocus && !bmUserInput.activeFocus && !bmPortInput.activeFocus && !tunLabelInput.activeFocus && !tunHostInput.activeFocus && !tunLocalPortInput.activeFocus && !tunRemoteHostInput.activeFocus && !tunRemotePortInput.activeFocus) {
         if (event.key === Qt.Key_1) { popup.tabSelected("hosts"); event.accepted = true }
         else if (event.key === Qt.Key_2) { popup.tabSelected("network"); event.accepted = true }
         else if (event.key === Qt.Key_3) { popup.tabSelected("tunnels"); event.accepted = true }
@@ -471,6 +493,61 @@ Item {
               }
             }
 
+            // Optional custom port input for Network tab devices (remembered per IP)
+            Row {
+              visible: popup.connectAsTarget !== null && popup.connectAsTarget.kind === "network"
+              spacing: Style.space(3)
+              PlainText {
+                text: ":"
+                color: popup.muted
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                anchors.verticalCenter: parent.verticalCenter
+              }
+              Rectangle {
+                width: Style.space(52)
+                height: Style.space(26)
+                radius: Math.max(2, popup._cardRadius() - 2)
+                color: popup.inputBg
+                border.width: Style.spacing.hairline
+                border.color: connectAsPortInput.activeFocus ? popup.accent : popup.cardBorder
+
+                PlainText {
+                  visible: connectAsPortInput.text === ""
+                  anchors.centerIn: parent
+                  text: strings.t("connectAs.portPlaceholder")
+                  color: popup.muted
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                }
+
+                TextInput {
+                  id: connectAsPortInput
+                  anchors.fill: parent
+                  leftPadding: Style.space(6)
+                  rightPadding: Style.space(6)
+                  verticalAlignment: TextInput.AlignVCenter
+                  horizontalAlignment: TextInput.AlignHCenter
+                  selectByMouse: true
+                  activeFocusOnPress: true
+                  maximumLength: 5
+                  text: "22"
+                  color: popup.fg
+                  selectionColor: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.35)
+                  selectedTextColor: popup.fg
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                  clip: true
+                  onAccepted: popup.submitConnectAs(connectAsInput.text)
+                  Keys.onEscapePressed: function(e) {
+                    popup.connectAsTarget = null
+                    e.accepted = true
+                  }
+                }
+              }
+            }
+
             Button {
               text: strings.t("action.connect")
               iconText: "󰆍"
@@ -494,34 +571,54 @@ Item {
             }
           }
 
-          // Quick 1-click user chips (clicking connects immediately & remembers per device)
-          Flow {
+          // Quick 1-click user chips + 1-click ssh-copy-id
+          RowLayout {
             width: parent.width
-            spacing: Style.space(4)
+            spacing: Style.space(6)
 
-            PlainText {
-              text: strings.t("connectAs.quickUsers")
-              color: popup.muted
-              font.family: Style.font.family
-              font.pixelSize: Math.max(9, Style.font.caption - 1)
-              height: Style.space(20)
-              verticalAlignment: Text.AlignVCenter
+            Flow {
+              Layout.fillWidth: true
+              spacing: Style.space(4)
+
+              PlainText {
+                text: strings.t("connectAs.quickUsers")
+                color: popup.muted
+                font.family: Style.font.family
+                font.pixelSize: Math.max(9, Style.font.caption - 1)
+                height: Style.space(20)
+                verticalAlignment: Text.AlignVCenter
+              }
+
+              Repeater {
+                model: popup.suggestedUsers
+                delegate: Button {
+                  required property string modelData
+                  text: modelData
+                  selected: connectAsInput.text.trim() === modelData
+                  bordered: true
+                  fontSize: Math.max(9, Style.font.caption - 1)
+                  horizontalPadding: Style.space(7)
+                  verticalPadding: Style.space(1)
+                  foreground: popup.fg
+                  accent: popup.accent
+                  onClicked: popup.submitConnectAs(modelData)
+                }
+              }
             }
 
-            Repeater {
-              model: popup.suggestedUsers
-              delegate: Button {
-                required property string modelData
-                text: modelData
-                selected: connectAsInput.text.trim() === modelData
-                bordered: true
-                fontSize: Math.max(9, Style.font.caption - 1)
-                horizontalPadding: Style.space(7)
-                verticalPadding: Style.space(1)
-                foreground: popup.fg
-                accent: popup.accent
-                onClicked: popup.submitConnectAs(modelData)
-              }
+            Button {
+              visible: !popup.toolsInfo || popup.toolsInfo.sshCopyId !== false
+              text: strings.t("action.installKey")
+              iconText: "󰌋"
+              fontSize: Math.max(9, Style.font.caption - 1)
+              iconSize: Math.max(9, Style.font.caption - 1)
+              bordered: true
+              tooltipText: Model.neutralizeMarkup(strings.t("action.installKeyTooltip"), 80)
+              horizontalPadding: Style.space(7)
+              verticalPadding: Style.space(2)
+              foreground: popup.accent
+              accent: popup.accent
+              onClicked: popup.submitConnectAsInstallKey(connectAsInput.text)
             }
           }
         }
@@ -585,13 +682,13 @@ Item {
                   e.accepted = true
                 }
                 Keys.onDownPressed: function(e) {
-                  popup.selectedIndex = Math.min(Math.max(0, popup.filteredHosts.length - 1), popup.selectedIndex + 1)
+                  popup.selectedIndex = Math.min(Math.max(0, popup.visibleHosts.length - 1), popup.selectedIndex + 1)
                   e.accepted = true
                 }
                 Keys.onReturnPressed: function(e) {
-                  if (popup.filteredHosts.length > 0) {
-                    var idx = Math.max(0, Math.min(popup.selectedIndex, popup.filteredHosts.length - 1))
-                    popup.connectRequested(popup.filteredHosts[idx], "")
+                  if (popup.visibleHosts.length > 0) {
+                    var idx = Math.max(0, Math.min(popup.selectedIndex, popup.visibleHosts.length - 1))
+                    popup.connectRequested(popup.visibleHosts[idx], "")
                   }
                   e.accepted = true
                 }
@@ -675,6 +772,18 @@ Item {
                 }
               }
             }
+          }
+
+          Button {
+            iconText: "󰙅"
+            iconSize: Style.font.bodySmall
+            selected: popup.groupHosts
+            tooltipText: Model.neutralizeMarkup(strings.t("hosts.groupTooltip"), 64)
+            horizontalPadding: Style.space(6)
+            verticalPadding: Style.space(4)
+            foreground: popup.groupHosts ? popup.accent : popup.muted
+            accent: popup.accent
+            onClicked: popup.toggleGroupHostsRequested()
           }
 
           Button {
@@ -961,231 +1070,313 @@ Item {
               spacing: Style.space(4)
 
               Repeater {
-                model: popup.filteredHosts
-                delegate: Rectangle {
-                  id: hCard
+                model: popup.hostRows
+                delegate: Item {
+                  id: hRowWrap
                   required property var modelData
                   required property int index
 
-                  readonly property bool isFav: Boolean(popup.favoritesMap[modelData.id] || popup.favoritesMap[modelData.alias])
-                  readonly property bool isSelected: popup.selectedIndex === index
-                  readonly property bool isHot: hHover.hovered || isSelected
-                  readonly property string netLbl: popup._netBadgeLabel(modelData.netKind)
+                  readonly property bool isHeader: modelData && modelData.kind === "header"
+                  readonly property var hostObj: (!isHeader && modelData && modelData.host) ? modelData.host : ({ id: "", alias: "", hostname: "", user: "", port: 22, proxyJump: "", netKind: "", source: "config", probed: false, online: false, latencyMs: -1, activeSessions: 0, activeTunnels: 0 })
+                  readonly property int hostIdx: (!isHeader && modelData && modelData.hostIndex !== undefined) ? modelData.hostIndex : -1
 
                   width: hostsCol.width
-                  height: Style.space(44)
-                  radius: Math.max(2, popup._cardRadius() - 2)
-                  color: isSelected
-                    ? Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.14)
-                    : (hHover.hovered ? Qt.rgba(popup.fg.r, popup.fg.g, popup.fg.b, 0.06) : Qt.rgba(popup.fg.r, popup.fg.g, popup.fg.b, 0.02))
-                  border.width: Style.spacing.hairline
-                  border.color: isSelected
-                    ? Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.50)
-                    : Qt.rgba(popup.fg.r, popup.fg.g, popup.fg.b, 0.07)
+                  height: isHeader ? Style.space(24) : Style.space(44)
 
-                  HoverHandler {
-                    id: hHover
-                    onHoveredChanged: if (hovered) popup.selectedIndex = hCard.index
+                  // Collapsible group header row
+                  Rectangle {
+                    visible: hRowWrap.isHeader
+                    anchors.fill: parent
+                    radius: Math.max(2, popup._cardRadius() - 2)
+                    color: grpHover.hovered
+                      ? Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.14)
+                      : Qt.rgba(popup.fg.r, popup.fg.g, popup.fg.b, 0.04)
+
+                    HoverHandler { id: grpHover }
+
+                    RowLayout {
+                      anchors.fill: parent
+                      anchors.leftMargin: Style.space(8)
+                      anchors.rightMargin: Style.space(8)
+                      spacing: Style.space(6)
+
+                      PlainText {
+                        text: (hRowWrap.modelData && hRowWrap.modelData.collapsed) ? "▸" : "▾"
+                        color: popup.accent
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.caption
+                        font.bold: true
+                      }
+
+                      PlainText {
+                        text: hRowWrap.isHeader ? String(hRowWrap.modelData.label || "") : ""
+                        color: popup.fg
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.caption
+                        font.bold: true
+                        elide: Text.ElideRight
+                      }
+
+                      Rectangle {
+                        radius: Style.space(3)
+                        color: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.18)
+                        implicitWidth: grpCntTxt.implicitWidth + Style.space(8)
+                        implicitHeight: Style.space(15)
+                        PlainText {
+                          id: grpCntTxt
+                          anchors.centerIn: parent
+                          text: hRowWrap.isHeader ? String(hRowWrap.modelData.count || 0) : ""
+                          color: popup.accent
+                          font.family: Style.font.family
+                          font.pixelSize: Math.max(8, Style.font.caption - 1)
+                          font.bold: true
+                        }
+                      }
+
+                      Item { Layout.fillWidth: true }
+
+                      PlainText {
+                        text: hRowWrap.isHeader
+                          ? strings.t("hosts.groupOnline").arg(hRowWrap.modelData.onlineCount || 0).arg(hRowWrap.modelData.count || 0)
+                          : ""
+                        color: (hRowWrap.isHeader && (hRowWrap.modelData.onlineCount || 0) > 0) ? popup.okCol : popup.muted
+                        font.family: Style.font.family
+                        font.pixelSize: Math.max(9, Style.font.caption - 1)
+                      }
+                    }
+
+                    MouseArea {
+                      anchors.fill: parent
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: if (hRowWrap.isHeader) popup.toggleCollapsedGroupRequested(hRowWrap.modelData.groupKey)
+                    }
                   }
 
-                  RowLayout {
+                  // Individual SSH host card
+                  Rectangle {
+                    id: hCard
+                    visible: !hRowWrap.isHeader
                     anchors.fill: parent
-                    anchors.leftMargin: Style.space(9)
-                    anchors.rightMargin: Style.space(6)
-                    spacing: Style.space(7)
 
-                    // Reachability status dot
-                    Rectangle {
-                      width: Style.space(8)
-                      height: Style.space(8)
-                      radius: width / 2
-                      color: hCard.modelData.probed
-                        ? (hCard.modelData.online ? popup.okCol : popup.critCol)
-                        : Qt.rgba(popup.muted.r, popup.muted.g, popup.muted.b, 0.50)
-                      Layout.alignment: Qt.AlignVCenter
+                    readonly property var hostData: hRowWrap.hostObj
+                    readonly property bool isFav: Boolean(popup.favoritesMap[hostData.id] || popup.favoritesMap[hostData.alias])
+                    readonly property bool isSelected: hRowWrap.hostIdx >= 0 && popup.selectedIndex === hRowWrap.hostIdx
+                    readonly property bool isHot: hHover.hovered || isSelected
+                    readonly property string netLbl: popup._netBadgeLabel(hostData.netKind)
+
+                    radius: Math.max(2, popup._cardRadius() - 2)
+                    color: isSelected
+                      ? Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.14)
+                      : (hHover.hovered ? Qt.rgba(popup.fg.r, popup.fg.g, popup.fg.b, 0.06) : Qt.rgba(popup.fg.r, popup.fg.g, popup.fg.b, 0.02))
+                    border.width: Style.spacing.hairline
+                    border.color: isSelected
+                      ? Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.50)
+                      : Qt.rgba(popup.fg.r, popup.fg.g, popup.fg.b, 0.07)
+
+                    HoverHandler {
+                      id: hHover
+                      onHoveredChanged: if (hovered && hRowWrap.hostIdx >= 0) popup.selectedIndex = hRowWrap.hostIdx
                     }
 
-                    // Host identity & details (click row to connect)
-                    Item {
-                      Layout.fillWidth: true
-                      Layout.fillHeight: true
+                    RowLayout {
+                      anchors.fill: parent
+                      anchors.leftMargin: Style.space(9)
+                      anchors.rightMargin: Style.space(6)
+                      spacing: Style.space(7)
 
-                      MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: popup.connectRequested(hCard.modelData, "")
+                      // Reachability status dot
+                      Rectangle {
+                        width: Style.space(8)
+                        height: Style.space(8)
+                        radius: width / 2
+                        color: hCard.hostData.probed
+                          ? (hCard.hostData.online ? popup.okCol : popup.critCol)
+                          : Qt.rgba(popup.muted.r, popup.muted.g, popup.muted.b, 0.50)
+                        Layout.alignment: Qt.AlignVCenter
                       }
 
-                      Column {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: Style.space(2)
+                      // Host identity & details (click row to connect)
+                      Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
 
-                        Row {
-                          spacing: Style.space(5)
-                          width: parent.width
+                        MouseArea {
+                          anchors.fill: parent
+                          cursorShape: Qt.PointingHandCursor
+                          onClicked: popup.connectRequested(hCard.hostData, "")
+                        }
+
+                        Column {
+                          anchors.left: parent.left
+                          anchors.right: parent.right
+                          anchors.verticalCenter: parent.verticalCenter
+                          spacing: Style.space(2)
+
+                          Row {
+                            spacing: Style.space(5)
+                            width: parent.width
+
+                            PlainText {
+                              text: hCard.hostData.alias
+                              color: popup.fg
+                              font.family: Style.font.family
+                              font.pixelSize: Style.font.bodySmall
+                              font.bold: true
+                              anchors.verticalCenter: parent.verticalCenter
+                            }
+
+                            // Network badge (LAN / VPN / Jump)
+                            Rectangle {
+                              visible: hCard.netLbl !== ""
+                              radius: Style.space(3)
+                              color: hCard.hostData.netKind === "vpn"
+                                ? Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.20)
+                                : Qt.rgba(popup.fg.r, popup.fg.g, popup.fg.b, 0.08)
+                              implicitWidth: netTxt.implicitWidth + Style.space(8)
+                              implicitHeight: Style.space(15)
+                              anchors.verticalCenter: parent.verticalCenter
+                              PlainText {
+                                id: netTxt
+                                anchors.centerIn: parent
+                                text: hCard.netLbl
+                                color: hCard.hostData.netKind === "vpn" ? popup.accent : popup.muted
+                                font.family: Style.font.family
+                                font.pixelSize: Math.max(8, Style.font.caption - 1)
+                                font.bold: true
+                              }
+                            }
+
+                            // Active SSH session / tunnel badge
+                            Rectangle {
+                              visible: (Number(hCard.hostData.activeSessions) || 0) + (Number(hCard.hostData.activeTunnels) || 0) > 0
+                              radius: Style.space(3)
+                              color: Qt.rgba(popup.okCol.r, popup.okCol.g, popup.okCol.b, 0.18)
+                              border.width: Style.spacing.hairline
+                              border.color: Qt.rgba(popup.okCol.r, popup.okCol.g, popup.okCol.b, 0.45)
+                              implicitWidth: actTxt.implicitWidth + Style.space(8)
+                              implicitHeight: Style.space(15)
+                              anchors.verticalCenter: parent.verticalCenter
+                              PlainText {
+                                id: actTxt
+                                anchors.centerIn: parent
+                                text: {
+                                  var sc = Number(hCard.hostData.activeSessions) || 0
+                                  var tc = Number(hCard.hostData.activeTunnels) || 0
+                                  var pts = []
+                                  if (sc > 0) pts.push(sc + " ssh")
+                                  if (tc > 0) pts.push(tc + " tun")
+                                  return "● " + pts.join(" · ")
+                                }
+                                color: popup.okCol
+                                font.family: Style.font.family
+                                font.pixelSize: Math.max(8, Style.font.caption - 1)
+                                font.bold: true
+                              }
+                            }
+                          }
 
                           PlainText {
-                            text: hCard.modelData.alias
-                            color: popup.fg
+                            width: parent.width
+                            elide: Text.ElideRight
+                            text: {
+                              var m = hCard.hostData
+                              var addr = (m.user ? (m.user + "@") : "") + m.hostname + (m.port && m.port !== 22 ? (":" + m.port) : "")
+                              var tail = []
+                              if (m.proxyJump) tail.push("via " + m.proxyJump)
+                              if (m.probed && m.online && m.latencyMs >= 0) tail.push(m.latencyMs + " ms")
+                              else if (m.probed && !m.online) tail.push(strings.t("status.offline"))
+                              return tail.length > 0 ? (addr + " · " + tail.join(" · ")) : addr
+                            }
+                            color: popup.muted
                             font.family: Style.font.family
-                            font.pixelSize: Style.font.bodySmall
-                            font.bold: true
-                            anchors.verticalCenter: parent.verticalCenter
-                          }
-
-                          // Network badge (LAN / VPN / Jump)
-                          Rectangle {
-                            visible: hCard.netLbl !== ""
-                            radius: Style.space(3)
-                            color: hCard.modelData.netKind === "vpn"
-                              ? Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.20)
-                              : Qt.rgba(popup.fg.r, popup.fg.g, popup.fg.b, 0.08)
-                            implicitWidth: netTxt.implicitWidth + Style.space(8)
-                            implicitHeight: Style.space(15)
-                            anchors.verticalCenter: parent.verticalCenter
-                            PlainText {
-                              id: netTxt
-                              anchors.centerIn: parent
-                              text: hCard.netLbl
-                              color: hCard.modelData.netKind === "vpn" ? popup.accent : popup.muted
-                              font.family: Style.font.family
-                              font.pixelSize: Math.max(8, Style.font.caption - 1)
-                              font.bold: true
-                            }
-                          }
-
-                          // Active SSH session / tunnel badge
-                          Rectangle {
-                            visible: (Number(hCard.modelData.activeSessions) || 0) + (Number(hCard.modelData.activeTunnels) || 0) > 0
-                            radius: Style.space(3)
-                            color: Qt.rgba(popup.okCol.r, popup.okCol.g, popup.okCol.b, 0.18)
-                            border.width: Style.spacing.hairline
-                            border.color: Qt.rgba(popup.okCol.r, popup.okCol.g, popup.okCol.b, 0.45)
-                            implicitWidth: actTxt.implicitWidth + Style.space(8)
-                            implicitHeight: Style.space(15)
-                            anchors.verticalCenter: parent.verticalCenter
-                            PlainText {
-                              id: actTxt
-                              anchors.centerIn: parent
-                              text: {
-                                var sc = Number(hCard.modelData.activeSessions) || 0
-                                var tc = Number(hCard.modelData.activeTunnels) || 0
-                                var pts = []
-                                if (sc > 0) pts.push(sc + " ssh")
-                                if (tc > 0) pts.push(tc + " tun")
-                                return "● " + pts.join(" · ")
-                              }
-                              color: popup.okCol
-                              font.family: Style.font.family
-                              font.pixelSize: Math.max(8, Style.font.caption - 1)
-                              font.bold: true
-                            }
+                            font.pixelSize: Style.font.caption
                           }
                         }
+                      }
 
-                        PlainText {
-                          width: parent.width
-                          elide: Text.ElideRight
-                          text: {
-                            var m = hCard.modelData
-                            var addr = (m.user ? (m.user + "@") : "") + m.hostname + (m.port && m.port !== 22 ? (":" + m.port) : "")
-                            var tail = []
-                            if (m.proxyJump) tail.push("via " + m.proxyJump)
-                            if (m.probed && m.online && m.latencyMs >= 0) tail.push(m.latencyMs + " ms")
-                            else if (m.probed && !m.online) tail.push(strings.t("status.offline"))
-                            return tail.length > 0 ? (addr + " · " + tail.join(" · ")) : addr
-                          }
-                          color: popup.muted
-                          font.family: Style.font.family
-                          font.pixelSize: Style.font.caption
+                      // Row action icons
+                      Row {
+                        spacing: Style.space(2)
+                        Layout.alignment: Qt.AlignVCenter
+
+                        Button {
+                          iconText: hCard.isFav ? "󰓎" : "󰓒"
+                          iconSize: Style.font.caption
+                          tooltipText: Model.neutralizeMarkup(strings.t(hCard.isFav ? "action.unstar" : "action.star"), 48)
+                          horizontalPadding: Style.space(4)
+                          verticalPadding: Style.space(3)
+                          foreground: hCard.isFav ? popup.warnCol : popup.muted
+                          onClicked: popup.toggleFavoriteRequested(hCard.hostData.id)
                         }
-                      }
-                    }
 
-                    // Row action icons
-                    Row {
-                      spacing: Style.space(2)
-                      Layout.alignment: Qt.AlignVCenter
+                        Button {
+                          visible: hCard.isHot
+                          iconText: "󰉋"
+                          iconSize: Style.font.caption
+                          tooltipText: Model.neutralizeMarkup(strings.t("action.sftp").arg(hCard.hostData.alias), 64)
+                          horizontalPadding: Style.space(4)
+                          verticalPadding: Style.space(3)
+                          foreground: popup.muted
+                          onClicked: popup.sftpRequested(hCard.hostData)
+                        }
 
-                      Button {
-                        iconText: hCard.isFav ? "󰓎" : "󰓒"
-                        iconSize: Style.font.caption
-                        tooltipText: Model.neutralizeMarkup(strings.t(hCard.isFav ? "action.unstar" : "action.star"), 48)
-                        horizontalPadding: Style.space(4)
-                        verticalPadding: Style.space(3)
-                        foreground: hCard.isFav ? popup.warnCol : popup.muted
-                        onClicked: popup.toggleFavoriteRequested(hCard.modelData.id)
-                      }
+                        Button {
+                          visible: hCard.isHot
+                          iconText: "󰆏"
+                          iconSize: Style.font.caption
+                          tooltipText: Model.neutralizeMarkup(strings.t("action.copyCmd").arg(Model.buildSshCommandDisplay(hCard.hostData)), 80)
+                          horizontalPadding: Style.space(4)
+                          verticalPadding: Style.space(3)
+                          foreground: popup.muted
+                          onClicked: popup.copyCommandRequested(hCard.hostData)
+                        }
 
-                      Button {
-                        visible: hCard.isHot
-                        iconText: "󰉋"
-                        iconSize: Style.font.caption
-                        tooltipText: Model.neutralizeMarkup(strings.t("action.sftp").arg(hCard.modelData.alias), 64)
-                        horizontalPadding: Style.space(4)
-                        verticalPadding: Style.space(3)
-                        foreground: popup.muted
-                        onClicked: popup.sftpRequested(hCard.modelData)
-                      }
+                        Button {
+                          visible: hCard.isHot
+                          iconText: "󰁨"
+                          iconSize: Style.font.caption
+                          tooltipText: Model.neutralizeMarkup(strings.t("action.diagnose").arg(hCard.hostData.alias), 64)
+                          horizontalPadding: Style.space(4)
+                          verticalPadding: Style.space(3)
+                          foreground: popup.muted
+                          onClicked: popup.diagnoseRequested(hCard.hostData)
+                        }
 
-                      Button {
-                        visible: hCard.isHot
-                        iconText: "󰆏"
-                        iconSize: Style.font.caption
-                        tooltipText: Model.neutralizeMarkup(strings.t("action.copyCmd").arg(Model.buildSshCommandDisplay(hCard.modelData)), 80)
-                        horizontalPadding: Style.space(4)
-                        verticalPadding: Style.space(3)
-                        foreground: popup.muted
-                        onClicked: popup.copyCommandRequested(hCard.modelData)
-                      }
+                        Button {
+                          visible: hCard.isHot
+                          iconText: "󰀄"
+                          iconSize: Style.font.caption
+                          tooltipText: Model.neutralizeMarkup(strings.t("action.connectAs").arg(hCard.hostData.alias), 64)
+                          horizontalPadding: Style.space(4)
+                          verticalPadding: Style.space(3)
+                          foreground: popup.muted
+                          onClicked: popup.openConnectAs("host", hCard.hostData, hCard.hostData.user || popup.defaultNetUser, hCard.hostData.port || 22)
+                        }
 
-                      Button {
-                        visible: hCard.isHot
-                        iconText: "󰁨"
-                        iconSize: Style.font.caption
-                        tooltipText: Model.neutralizeMarkup(strings.t("action.diagnose").arg(hCard.modelData.alias), 64)
-                        horizontalPadding: Style.space(4)
-                        verticalPadding: Style.space(3)
-                        foreground: popup.muted
-                        onClicked: popup.diagnoseRequested(hCard.modelData)
-                      }
+                        Button {
+                          visible: hCard.isHot && hCard.hostData.source === "bookmark"
+                          iconText: "󰅖"
+                          iconSize: Style.font.caption
+                          tooltipText: Model.neutralizeMarkup(strings.t("action.removeBookmark"), 48)
+                          horizontalPadding: Style.space(4)
+                          verticalPadding: Style.space(3)
+                          foreground: popup.critCol
+                          onClicked: popup.removeBookmarkRequested(hCard.hostData.id)
+                        }
 
-                      Button {
-                        visible: hCard.isHot
-                        iconText: "󰀄"
-                        iconSize: Style.font.caption
-                        tooltipText: Model.neutralizeMarkup(strings.t("action.connectAs").arg(hCard.modelData.alias), 64)
-                        horizontalPadding: Style.space(4)
-                        verticalPadding: Style.space(3)
-                        foreground: popup.muted
-                        onClicked: popup.openConnectAs("host", hCard.modelData, hCard.modelData.user || popup.defaultNetUser)
-                      }
-
-                      Button {
-                        visible: hCard.isHot && hCard.modelData.source === "bookmark"
-                        iconText: "󰅖"
-                        iconSize: Style.font.caption
-                        tooltipText: Model.neutralizeMarkup(strings.t("action.removeBookmark"), 48)
-                        horizontalPadding: Style.space(4)
-                        verticalPadding: Style.space(3)
-                        foreground: popup.critCol
-                        onClicked: popup.removeBookmarkRequested(hCard.modelData.id)
-                      }
-
-                      Button {
-                        text: strings.t("action.connect")
-                        iconText: "󰆍"
-                        fontSize: Style.font.caption
-                        iconSize: Style.font.caption
-                        horizontalPadding: Style.space(8)
-                        verticalPadding: Style.space(3)
-                        bordered: true
-                        foreground: popup.fg
-                        accent: popup.accent
-                        onClicked: popup.connectRequested(hCard.modelData, "")
-                        onRightClicked: popup.openConnectAs("host", hCard.modelData, hCard.modelData.user || popup.defaultNetUser)
+                        Button {
+                          text: strings.t("action.connect")
+                          iconText: "󰆍"
+                          fontSize: Style.font.caption
+                          iconSize: Style.font.caption
+                          horizontalPadding: Style.space(8)
+                          verticalPadding: Style.space(3)
+                          bordered: true
+                          foreground: popup.fg
+                          accent: popup.accent
+                          onClicked: popup.connectRequested(hCard.hostData, "")
+                          onRightClicked: popup.openConnectAs("host", hCard.hostData, hCard.hostData.user || popup.defaultNetUser, hCard.hostData.port || 22)
+                        }
                       }
                     }
                   }
@@ -1578,6 +1769,7 @@ Item {
                   readonly property bool isHot: dHover.hovered
                   readonly property string srcLabel: Model.networkSourceLabel(modelData.source)
                   readonly property string effectiveUser: Model.resolveDeviceUser(modelData, popup.deviceUsersMap, netUserInput.text.trim() || popup.defaultNetUser)
+                  readonly property int effectivePort: Model.resolveDevicePort(modelData, popup.devicePortsMap)
 
                   width: netCol.width
                   height: Style.space(44)
@@ -1613,7 +1805,7 @@ Item {
                       MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: popup.connectNetworkDeviceRequested(dCard.modelData, dCard.effectiveUser, false)
+                        onClicked: popup.connectNetworkDeviceRequested(dCard.modelData, dCard.effectiveUser, dCard.effectivePort, false)
                       }
 
                       Column {
@@ -1682,9 +1874,9 @@ Item {
                           elide: Text.ElideRight
                           text: {
                             var m = dCard.modelData
-                            var parts = [m.ip + (m.port && m.port !== 22 ? (":" + m.port) : "")]
+                            var parts = [m.ip + (dCard.effectivePort !== 22 ? (":" + dCard.effectivePort) : "")]
                             if (m.sourceDetail) parts.push(m.sourceDetail)
-                            if (!m.sshOpen) parts.push(strings.t("network.noSshPort"))
+                            if (!m.sshOpen) parts.push(strings.t("network.noSshPortNum").arg(dCard.effectivePort))
                             return parts.join(" · ")
                           }
                           color: popup.muted
@@ -1717,11 +1909,11 @@ Item {
                         horizontalPadding: Style.space(4)
                         verticalPadding: Style.space(3)
                         foreground: popup.accent
-                        onClicked: popup.saveNetworkBookmarkRequested(dCard.modelData, dCard.effectiveUser)
+                        onClicked: popup.saveNetworkBookmarkRequested(dCard.modelData, dCard.effectiveUser, dCard.effectivePort)
                       }
 
                       Button {
-                        text: dCard.effectiveUser || strings.t("bookmark.userPlaceholder")
+                        text: (dCard.effectiveUser || strings.t("bookmark.userPlaceholder")) + (dCard.effectivePort !== 22 ? (":" + dCard.effectivePort) : "")
                         iconText: "󰀄"
                         fontSize: Style.font.caption
                         iconSize: Style.font.caption
@@ -1729,7 +1921,7 @@ Item {
                         horizontalPadding: Style.space(6)
                         verticalPadding: Style.space(3)
                         foreground: popup.accent
-                        onClicked: popup.openConnectAs("network", dCard.modelData, dCard.effectiveUser)
+                        onClicked: popup.openConnectAs("network", dCard.modelData, dCard.effectiveUser, dCard.effectivePort)
                       }
 
                       Button {
@@ -1742,8 +1934,8 @@ Item {
                         bordered: true
                         foreground: popup.fg
                         accent: popup.accent
-                        onClicked: popup.connectNetworkDeviceRequested(dCard.modelData, dCard.effectiveUser, false)
-                        onRightClicked: popup.openConnectAs("network", dCard.modelData, dCard.effectiveUser)
+                        onClicked: popup.connectNetworkDeviceRequested(dCard.modelData, dCard.effectiveUser, dCard.effectivePort, false)
+                        onRightClicked: popup.openConnectAs("network", dCard.modelData, dCard.effectiveUser, dCard.effectivePort)
                       }
                     }
                   }
@@ -2493,21 +2685,47 @@ Item {
                   font.pixelSize: Style.font.caption
                 }
 
-                PlainText {
+                RowLayout {
                   width: parent.width
-                  elide: Text.ElideRight
-                  text: {
-                    var r = popup.doctorResult
-                    if (!r || !r.effective) return ""
-                    var e = r.effective
-                    var s = (e.user ? e.user + "@" : "") + e.hostname + ":" + e.port
-                    if (e.proxyJump) s += " · jump " + e.proxyJump
-                    if (r.banner && r.banner.banner) s += " · " + r.banner.banner
-                    return s
+                  spacing: Style.space(6)
+
+                  PlainText {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    text: {
+                      var r = popup.doctorResult
+                      if (!r || !r.effective) return ""
+                      var e = r.effective
+                      var s = (e.user ? e.user + "@" : "") + e.hostname + ":" + e.port
+                      if (e.proxyJump) s += " · jump " + e.proxyJump
+                      if (r.banner && r.banner.banner) s += " · " + r.banner.banner
+                      return s
+                    }
+                    color: popup.muted
+                    font.family: Style.font.family
+                    font.pixelSize: Math.max(9, Style.font.caption - 1)
                   }
-                  color: popup.muted
-                  font.family: Style.font.family
-                  font.pixelSize: Math.max(9, Style.font.caption - 1)
+
+                  Button {
+                    visible: Boolean(
+                      popup.doctorResult &&
+                      popup.doctorResult.auth &&
+                      !popup.doctorResult.auth.ok &&
+                      (popup.doctorResult.auth.code === "permission_denied" || popup.doctorResult.auth.code === "key_not_loaded") &&
+                      (!popup.toolsInfo || popup.toolsInfo.sshCopyId !== false)
+                    )
+                    text: strings.t("action.installKey")
+                    iconText: "󰌋"
+                    fontSize: Math.max(9, Style.font.caption - 1)
+                    iconSize: Math.max(9, Style.font.caption - 1)
+                    bordered: true
+                    tooltipText: Model.neutralizeMarkup(strings.t("action.installKeyTooltip"), 80)
+                    horizontalPadding: Style.space(7)
+                    verticalPadding: Style.space(2)
+                    foreground: popup.accent
+                    accent: popup.accent
+                    onClicked: popup.installKeyRequested("doctor", popup.doctorResult, "", 0)
+                  }
                 }
               }
             }

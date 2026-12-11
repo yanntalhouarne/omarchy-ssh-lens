@@ -29,6 +29,9 @@
       "customTunnels": "[]",
       "defaultNetUser": "",
       "deviceUsers": "{}",
+      "devicePorts": "{}",
+      "groupHosts": false,
+      "collapsedGroups": "",
       "probeTimeoutMs": 1200,
       "showSessionPill": true
     },
@@ -74,6 +77,27 @@
         "label": "Remembered per-device usernames (JSON)",
         "description": "Per-IP SSH usernames remembered automatically when choosing a username on the Network tab.",
         "defaultValue": "{}"
+      },
+      {
+        "key": "devicePorts",
+        "type": "string",
+        "label": "Remembered per-device SSH ports (JSON)",
+        "description": "Custom non-22 SSH ports remembered per discovered device and used automatically when probing and connecting.",
+        "defaultValue": "{}"
+      },
+      {
+        "key": "groupHosts",
+        "type": "boolean",
+        "label": "Group hosts into collapsible sections",
+        "description": "Group the Hosts tab by # @group comments, Include files, or network class (VPN, LAN, Jump, Remote, Bookmarks).",
+        "defaultValue": false
+      },
+      {
+        "key": "collapsedGroups",
+        "type": "string",
+        "label": "Collapsed host groups",
+        "description": "Pipe-separated host group names currently collapsed in the Hosts tab.",
+        "defaultValue": ""
       },
       {
         "key": "probeTimeoutMs",

@@ -9,7 +9,7 @@ OpenSSH configuration). Uses the real system `ssh` and `ssh-add` binaries.
 Subcommands:
   status
   discover [--probe] [--timeout-ms 1200] [--bookmarks-json JSON]
-  network-scan [--timeout-ms 900]
+  network-scan [--timeout-ms 900] [--bookmarks-json JSON] [--device-ports-json JSON]
   zt-token (--status | --save | --clear)
   doctor <target> [--user USER] [--port PORT] [--timeout-ms 4000]
   tunnel-start --host HOST --mode local|remote|dynamic --local-port PORT
@@ -54,6 +54,7 @@ REMOTE_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 ZT_TOKEN_RE = re.compile(r"^[A-Za-z0-9_.-]{8,128}$")
 ZT_NWID_RE = re.compile(r"^[0-9a-fA-F]{16}$")
 WILDCARD_RE = re.compile(r"[*?\[\]!]")
+GROUP_COMMENT_RE = re.compile(r"^\s*#\s*(?:@group|group:)\s+(.+)$", re.IGNORECASE)
 
 ZT_API_BASE = "https://api.zerotier.com/api/v1"
 TOKEN_DIR = os.path.expanduser("~/.config/omarchy/ssh-lens")
@@ -458,8 +459,16 @@ def parse_ssh_config_files(
 
         current_aliases: list[str] = []
         current_entries: list[dict[str, Any]] = []
+        file_group = _format_include_group(fpath) if depth > 0 else ""
+        current_group = file_group
 
         for lineno, raw_line in enumerate(content.splitlines(), 1):
+            gm = GROUP_COMMENT_RE.match(raw_line)
+            if gm:
+                gval = clean_text(gm.group(1), 32)
+                current_group = file_group if gval.lower() in ("", "none", "-") else gval
+                continue
+
             key, vals = _split_ssh_directive(raw_line)
             if not key or not vals:
                 continue
@@ -500,6 +509,7 @@ def parse_ssh_config_files(
                         "alias": pattern,
                         "source": "config",
                         "sourceFile": loc,
+                        "group": current_group,
                         "hostname": "",
                         "user": "",
                         "port": 22,
@@ -573,6 +583,19 @@ def parse_ssh_config_files(
 
     walk_file(config_path, 0)
     return declared, lint
+
+
+def _format_include_group(fpath: str) -> str:
+    base = os.path.basename(fpath or "")
+    for ext in (".conf", ".cfg", ".ssh", ".config"):
+        if base.lower().endswith(ext):
+            base = base[: -len(ext)]
+            break
+    base = re.sub(r"[-_]+", " ", base).strip()
+    if not base or base.lower() == "config":
+        return ""
+    words = [w.upper() if len(w) <= 3 and w.isalpha() else w.capitalize() for w in base.split()]
+    return clean_text(" ".join(words), 32)
 
 
 def _parse_config_forward(mode: str, bind_part: str, dest_part: str) -> dict[str, Any] | None:
@@ -748,9 +771,33 @@ def detect_tools() -> dict[str, Any]:
         "ssh": bool(shutil.which("ssh")),
         "sftp": bool(shutil.which("sftp")),
         "sftpGui": sftp_gui,
+        "sshCopyId": bool(shutil.which("ssh-copy-id")),
         "terminal": bool(shutil.which("xdg-terminal-exec")),
         "editor": bool(shutil.which("omarchy-launch-editor")),
     }
+
+
+def parse_device_ports_arg(raw_json: str) -> dict[str, int]:
+    if not raw_json:
+        return {}
+    try:
+        obj = json.loads(raw_json)
+    except ValueError:
+        return {}
+    if not isinstance(obj, dict):
+        return {}
+    out: dict[str, int] = {}
+    for k, v in list(obj.items())[:80]:
+        key = str(k or "").strip().lower()
+        if not key or not is_valid_host(key):
+            continue
+        try:
+            port = int(v)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= port <= 65535:
+            out[key] = port
+    return out
 
 
 def parse_bookmarks_arg(raw_json: str) -> list[dict[str, Any]]:
@@ -869,6 +916,7 @@ def cmd_discover(probe: bool, timeout_ms: int, bookmarks_json: str, config_path:
             "target": alias,
             "source": "config",
             "sourceFile": h["sourceFile"],
+            "group": h.get("group", ""),
             "hostname": hostname,
             "user": user,
             "port": port,
@@ -892,6 +940,7 @@ def cmd_discover(probe: bool, timeout_ms: int, bookmarks_json: str, config_path:
             "target": bm["hostname"],
             "source": "bookmark",
             "sourceFile": "bookmark",
+            "group": "",
             "hostname": bm["hostname"],
             "user": bm["user"],
             "port": bm["port"],
@@ -1696,7 +1745,12 @@ def _resolve_ip_hostname(ip: str, source: str, etc_hosts: dict[str, str]) -> str
     return ""
 
 
-def cmd_network_scan(timeout_ms: int, bookmarks_json: str = "", token_path: str = ZT_TOKEN_PATH) -> dict[str, Any]:
+def cmd_network_scan(
+    timeout_ms: int,
+    bookmarks_json: str = "",
+    device_ports_json: str = "",
+    token_path: str = ZT_TOKEN_PATH,
+) -> dict[str, Any]:
     """Discover online ZeroTier, Tailscale/Headscale, NetBird, WireGuard, and LAN devices."""
     self_ips, has_zt_iface, wg_ifaces = _get_local_ips_and_interfaces()
     zt_token = _read_zt_token(token_path)
@@ -1769,7 +1823,7 @@ def cmd_network_scan(timeout_ms: int, bookmarks_json: str = "", token_path: str 
         except (OSError, subprocess.SubprocessError):
             pass
 
-    # 4. WireGuard /32 peer routes (zero-sudo via `ip -j route show`)
+    # 4. WireGuard /32 peer routes (unprivileged via `ip -j route show`)
     ip_bin = shutil.which("ip")
     if ip_bin and wg_ifaces:
         try:
@@ -1828,12 +1882,14 @@ def cmd_network_scan(timeout_ms: int, bookmarks_json: str = "", token_path: str 
     for bm in parse_bookmarks_arg(bookmarks_json):
         if bm.get("hostname"):
             ip_to_bm[bm["hostname"].lower()] = bm
+    device_ports = parse_device_ports_arg(device_ports_json)
 
     candidates = list(devices_by_ip.values())[:MAX_NETWORK_DEVICES]
 
-    # Attach ~/.ssh/config or Quick Bookmark match & use matched port for SSH banner probe
+    # Attach ~/.ssh/config or Quick Bookmark match & remembered custom ports before SSH banner probe
     for dev in candidates:
-        m = ip_to_cfg.get(dev["ip"].lower())
+        ip_key = dev["ip"].lower()
+        m = ip_to_cfg.get(ip_key)
         if m:
             dev["matchedAlias"] = m["alias"]
             dev["matchedUser"] = m["user"]
@@ -1841,12 +1897,15 @@ def cmd_network_scan(timeout_ms: int, bookmarks_json: str = "", token_path: str 
         else:
             dev["matchedAlias"] = ""
             dev["matchedUser"] = ""
-            bm = ip_to_bm.get(dev["ip"].lower())
+            bm = ip_to_bm.get(ip_key)
             if bm:
                 if dev["name"] == dev["ip"]:
                     dev["name"] = bm["alias"]
                 dev["matchedUser"] = bm.get("user", "")
                 dev["port"] = bm.get("port") or dev["port"]
+        custom_port = device_ports.get(ip_key)
+        if custom_port:
+            dev["port"] = custom_port
 
     # Concurrent SSH-2.0 banner check + best-effort reverse hostname lookup for unnamed IPs
     # Give VPN peers (ZeroTier/Tailscale) a slightly wider timeout so cold UDP path setup succeeds on first scan.
@@ -1941,6 +2000,7 @@ def main(argv: list[str]) -> int:
     p_net = sub.add_parser("network-scan")
     p_net.add_argument("--timeout-ms", type=int, default=900)
     p_net.add_argument("--bookmarks-json", default="")
+    p_net.add_argument("--device-ports-json", default="")
 
     p_zt = sub.add_parser("zt-token")
     zt_grp = p_zt.add_mutually_exclusive_group(required=True)
@@ -1980,7 +2040,7 @@ def main(argv: list[str]) -> int:
         emit(cmd_discover(args.probe, args.timeout_ms, args.bookmarks_json))
         return 0
     if args.cmd == "network-scan":
-        emit(cmd_network_scan(args.timeout_ms, args.bookmarks_json))
+        emit(cmd_network_scan(args.timeout_ms, args.bookmarks_json, args.device_ports_json))
         return 0
     if args.cmd == "zt-token":
         act = "save" if args.save else ("clear" if args.clear else "status")

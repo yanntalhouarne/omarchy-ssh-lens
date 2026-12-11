@@ -314,6 +314,86 @@ function mergeTunnelsWithActive(configTunnels, customTunnels, activeTunnels) {
   return merged
 }
 
+function parseCollapsedGroups(raw) {
+  return parseFavorites(raw)
+}
+
+function toggleCollapsedGroup(raw, groupKey) {
+  return toggleFavorite(raw, groupKey)
+}
+
+function resolveHostGroup(host) {
+  if (!host) return "Remote"
+  var explicit = truncateText(host.group || "", 32)
+  if (explicit) return explicit
+  if (host.source === "bookmark") return "Bookmarks"
+  if (host.netKind === "vpn") return "VPN"
+  if (host.netKind === "lan") return "LAN"
+  if (host.netKind === "jump") return "Jump"
+  return "Remote"
+}
+
+function buildHostListItems(filteredHosts, groupEnabled, collapsedMap, query) {
+  var list = toArray(filteredHosts)
+  if (!groupEnabled) {
+    var flat = []
+    for (var i = 0; i < list.length; i++) {
+      flat.push({ kind: "host", host: list[i], hostIndex: i })
+    }
+    return { rows: flat, visibleHosts: list }
+  }
+
+  var groups = {}
+  var order = []
+  var standardOrder = { VPN: 1, LAN: 2, Jump: 3, Remote: 4, Bookmarks: 5 }
+  for (var j = 0; j < list.length; j++) {
+    var h = list[j]
+    if (!h) continue
+    var g = resolveHostGroup(h)
+    if (!groups[g]) {
+      groups[g] = { key: g, label: g, hosts: [], onlineCount: 0, isCustom: !standardOrder[g] }
+      order.push(g)
+    }
+    groups[g].hosts.push(h)
+    if (h.online) groups[g].onlineCount++
+  }
+
+  order.sort(function(a, b) {
+    var ga = groups[a]
+    var gb = groups[b]
+    if (ga.isCustom !== gb.isCustom) return ga.isCustom ? -1 : 1
+    if (!ga.isCustom && !gb.isCustom) {
+      return (standardOrder[a] || 99) - (standardOrder[b] || 99)
+    }
+    return a.localeCompare(b)
+  })
+
+  var cmap = collapsedMap || {}
+  var searching = String(query || "").trim() !== ""
+  var rows = []
+  var visibleHosts = []
+  for (var k = 0; k < order.length; k++) {
+    var grp = groups[order[k]]
+    var isCollapsed = !searching && Boolean(cmap[grp.key])
+    rows.push({
+      kind: "header",
+      groupKey: grp.key,
+      label: grp.label,
+      count: grp.hosts.length,
+      onlineCount: grp.onlineCount,
+      collapsed: isCollapsed
+    })
+    if (!isCollapsed) {
+      for (var m = 0; m < grp.hosts.length; m++) {
+        var idx = visibleHosts.length
+        visibleHosts.push(grp.hosts[m])
+        rows.push({ kind: "host", host: grp.hosts[m], hostIndex: idx })
+      }
+    }
+  }
+  return { rows: rows, visibleHosts: visibleHosts }
+}
+
 function filterAndSortHosts(hosts, query, filterMode, favMap) {
   var list = toArray(hosts)
   var q = String(query || "").trim().toLowerCase()
@@ -336,7 +416,8 @@ function filterAndSortHosts(hosts, query, filterMode, favMap) {
         String(h.hostname || "") + " " +
         String(h.user || "") + " " +
         String(h.proxyJump || "") + " " +
-        String(h.netKind || "")
+        String(h.netKind || "") + " " +
+        String(h.group || "")
       ).toLowerCase()
       if (hay.indexOf(q) === -1) continue
     }
@@ -392,6 +473,53 @@ function buildSshCommandDisplay(host) {
     parts.push(target)
   }
   return parts.join(" ")
+}
+
+function buildCopyIdArgs(targetRaw, userRaw, portRaw, proxyJumpRaw, isConfigAlias) {
+  var target = sanitizeHostTarget(targetRaw)
+  if (!target) return null
+  var user = sanitizeUser(userRaw)
+  var port = sanitizePort(portRaw, 1, 65535)
+  var pj = sanitizeHostTarget(proxyJumpRaw)
+  var argv = ["xdg-terminal-exec", "ssh-copy-id"]
+  if (port && port !== 22) argv.push("-p", String(port))
+  if (!isConfigAlias && pj) argv.push("-o", "ProxyJump=" + pj)
+  var dest = user ? (user + "@" + target) : target
+  argv.push("--", dest)
+  return argv
+}
+
+function buildHostCopyIdArgs(host, overrideUser) {
+  if (!host) return null
+  var isBookmark = host.source === "bookmark"
+  var target = sanitizeHostTarget(isBookmark ? host.hostname : (host.alias || host.target))
+  if (!target) return null
+  var ov = sanitizeUser(overrideUser)
+  if (isBookmark) {
+    return buildCopyIdArgs(target, ov || host.user, host.port, host.proxyJump, false)
+  }
+  return buildCopyIdArgs(target, ov, 0, "", true)
+}
+
+function buildNetworkCopyIdArgs(dev, chosenUser, chosenPort) {
+  if (!dev) return null
+  var user = sanitizeUser(chosenUser)
+  var effPort = sanitizePort(chosenPort, 1, 65535) || sanitizePort(dev.port, 1, 65535) || 22
+  if (dev.matchedAlias) {
+    var alias = sanitizeHostTarget(dev.matchedAlias)
+    if (alias) {
+      var matchedU = sanitizeUser(dev.matchedUser)
+      var basePort = sanitizePort(dev.port, 1, 65535) || 22
+      return buildCopyIdArgs(
+        alias,
+        (user && user !== matchedU) ? user : "",
+        effPort !== basePort ? effPort : 0,
+        "",
+        true
+      )
+    }
+  }
+  return buildCopyIdArgs(dev.ip, user || dev.matchedUser, effPort, "", false)
 }
 
 function buildSftpLaunchArgs(host, sftpGui) {
@@ -483,26 +611,65 @@ function collectSuggestedUsers(hosts, deviceUsersMap, fallbackUser) {
   return out
 }
 
-function buildNetworkConnectArgs(dev, chosenUser) {
+function parseDevicePorts(raw) {
+  var map = {}
+  try {
+    var parsed = typeof raw === "string" ? JSON.parse(raw || "{}") : raw
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return map
+    var keys = Object.keys(parsed)
+    for (var i = 0; i < Math.min(keys.length, 80); i++) {
+      var k = sanitizeHostTarget(keys[i])
+      var p = sanitizePort(parsed[keys[i]], 1, 65535)
+      if (k && p && p !== 22) map[k] = p
+    }
+  } catch (e) {
+    return {}
+  }
+  return map
+}
+
+function setDevicePort(raw, ipOrKey, port) {
+  var k = sanitizeHostTarget(ipOrKey)
+  if (!k) return String(raw || "{}")
+  var map = parseDevicePorts(raw)
+  var p = sanitizePort(port, 1, 65535)
+  if (p && p !== 22) map[k] = p
+  else delete map[k]
+  return JSON.stringify(map)
+}
+
+function resolveDevicePort(dev, devicePortsMap) {
+  if (!dev) return 22
+  var m = devicePortsMap || {}
+  if (dev.ip && m[dev.ip]) {
+    var mp = sanitizePort(m[dev.ip], 1, 65535)
+    if (mp) return mp
+  }
+  return sanitizePort(dev.port, 1, 65535) || 22
+}
+
+function buildNetworkConnectArgs(dev, chosenUser, chosenPort) {
   if (!dev) return null
   var user = sanitizeUser(chosenUser)
+  var effPort = sanitizePort(chosenPort, 1, 65535) || sanitizePort(dev.port, 1, 65535) || 22
   if (dev.matchedAlias) {
     var alias = sanitizeHostTarget(dev.matchedAlias)
     if (alias) {
       var matchedU = sanitizeUser(dev.matchedUser)
-      if (user && user !== matchedU) {
-        return ["xdg-terminal-exec", "ssh", "-l", user, "--", alias]
-      }
-      return ["xdg-terminal-exec", "ssh", "--", alias]
+      var basePort = sanitizePort(dev.port, 1, 65535) || 22
+      var argvA = ["xdg-terminal-exec", "ssh"]
+      if (user && user !== matchedU) argvA.push("-l", user)
+      if (effPort !== basePort) argvA.push("-p", String(effPort))
+      argvA.push("--", alias)
+      return argvA
     }
   }
   var ip = sanitizeHostTarget(dev.ip)
   if (!ip) return null
   var finalUser = user || sanitizeUser(dev.matchedUser)
-  var port = sanitizePort(dev.port, 1, 65535)
   var argv = ["xdg-terminal-exec", "ssh"]
   if (finalUser) argv.push("-l", finalUser)
-  if (port && port !== 22) argv.push("-p", String(port))
+  if (effPort && effPort !== 22) argv.push("-p", String(effPort))
   argv.push("--", ip)
   return argv
 }
@@ -596,7 +763,7 @@ function buildDemoState() {
   return {
     configPath: "~/.ssh/config",
     configExists: true,
-    tools: { ssh: true, sftp: true, sftpGui: "", terminal: true, editor: true },
+    tools: { ssh: true, sftp: true, sftpGui: "", sshCopyId: true, terminal: true, editor: true },
     agent: {
       available: true,
       status: "ready",
@@ -607,28 +774,28 @@ function buildDemoState() {
     },
     hosts: [
       {
-        id: "cfg:pve-lab", alias: "pve-lab", target: "pve-lab", source: "config", sourceFile: "~/.ssh/config:3",
+        id: "cfg:pve-lab", alias: "pve-lab", target: "pve-lab", source: "config", sourceFile: "~/.ssh/config:3", group: "Homelab",
         hostname: "192.168.1.10", user: "root", port: 22, proxyJump: "",
         identityCount: 1, forwardCount: 1, netKind: "lan",
         probed: true, online: true, latencyMs: 2, banner: "SSH-2.0-OpenSSH_9.6p1", probeError: "",
         activeSessions: 1, activeTunnels: 1
       },
       {
-        id: "cfg:prod-api", alias: "prod-api", target: "prod-api", source: "config", sourceFile: "~/.ssh/config:11",
+        id: "cfg:prod-api", alias: "prod-api", target: "prod-api", source: "config", sourceFile: "~/.ssh/config:11", group: "Production",
         hostname: "100.88.14.22", user: "deploy", port: 2222, proxyJump: "",
         identityCount: 1, forwardCount: 1, netKind: "vpn",
         probed: true, online: true, latencyMs: 18, banner: "SSH-2.0-OpenSSH_9.9", probeError: "",
         activeSessions: 1, activeTunnels: 0
       },
       {
-        id: "cfg:db-internal", alias: "db-internal", target: "db-internal", source: "config", sourceFile: "~/.ssh/config:19",
+        id: "cfg:db-internal", alias: "db-internal", target: "db-internal", source: "config", sourceFile: "~/.ssh/config:19", group: "Production",
         hostname: "10.0.4.18", user: "ops", port: 22, proxyJump: "prod-api",
         identityCount: 1, forwardCount: 1, netKind: "jump",
         probed: true, online: true, latencyMs: 21, banner: "SSH-2.0-OpenSSH_9.9", probeError: "",
         activeSessions: 0, activeTunnels: 1
       },
       {
-        id: "cfg:build-box", alias: "build-box", target: "build-box", source: "config", sourceFile: "~/.ssh/config:27",
+        id: "cfg:build-box", alias: "build-box", target: "build-box", source: "config", sourceFile: "~/.ssh/config:27", group: "Homelab",
         hostname: "192.168.1.54", user: "yann", port: 22, proxyJump: "",
         identityCount: 1, forwardCount: 0, netKind: "lan",
         probed: true, online: false, latencyMs: -1, banner: "", probeError: "timed_out",

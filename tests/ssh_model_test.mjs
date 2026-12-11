@@ -132,12 +132,65 @@ test("buildNetworkConnectArgs and filterNetworkDevices handle alias matching and
   assert.ok(chips.includes("root"))
   assert.ok(chips.includes("ubuntu"))
 
-  // Unmatched discovered IP uses chosen user
+  // Unmatched discovered IP uses chosen user & custom port
   const direct = [...M.buildNetworkConnectArgs(demo.network.devices[1], "yann")]
   assert.deepEqual(direct, ["xdg-terminal-exec", "ssh", "-l", "yann", "--", "100.64.0.5"])
+  const customPortArgs = [...M.buildNetworkConnectArgs(demo.network.devices[1], "yann", 2222)]
+  assert.deepEqual(customPortArgs, ["xdg-terminal-exec", "ssh", "-l", "yann", "-p", "2222", "--", "100.64.0.5"])
+
+  // Per-device remembered ports: non-22 persisted, 22 clears entry
+  const savedPorts = M.setDevicePort("{}", "100.64.0.5", 2222)
+  const portMap = M.parseDevicePorts(savedPorts)
+  assert.equal(M.resolveDevicePort(demo.network.devices[1], portMap), 2222)
+  assert.equal(M.resolveDevicePort(demo.network.devices[0], portMap), 22)
+  assert.deepEqual({ ...M.parseDevicePorts(M.setDevicePort(savedPorts, "100.64.0.5", 22)) }, {})
 
   // Reject malicious IP/flag injection
   assert.equal(M.buildNetworkConnectArgs({ ip: "-oProxyCommand=evil" }, "yann"), null)
+})
+
+test("buildCopyIdArgs builds safe ssh-copy-id commands for hosts, bookmarks, and network devices", () => {
+  const demo = M.buildDemoState()
+  const cfgAlias = [...M.buildHostCopyIdArgs(demo.hosts[0], "")]
+  assert.deepEqual(cfgAlias, ["xdg-terminal-exec", "ssh-copy-id", "--", "pve-lab"])
+
+  const cfgOverride = [...M.buildHostCopyIdArgs(demo.hosts[0], "ops")]
+  assert.deepEqual(cfgOverride, ["xdg-terminal-exec", "ssh-copy-id", "--", "ops@pve-lab"])
+
+  const bm = [...M.buildHostCopyIdArgs({ source: "bookmark", hostname: "10.0.0.8", user: "pi", port: 2222, proxyJump: "bastion" }, "")]
+  assert.deepEqual(bm, ["xdg-terminal-exec", "ssh-copy-id", "-p", "2222", "-o", "ProxyJump=bastion", "--", "pi@10.0.0.8"])
+
+  const netDev = [...M.buildNetworkCopyIdArgs(demo.network.devices[1], "ubuntu", 2200)]
+  assert.deepEqual(netDev, ["xdg-terminal-exec", "ssh-copy-id", "-p", "2200", "--", "ubuntu@100.64.0.5"])
+
+  // Reject flag injection
+  assert.equal(M.buildCopyIdArgs("-oProxyCommand=evil", "root", 22, "", false), null)
+  assert.equal(M.buildCopyIdArgs("10.0.0.5", "-bad", 22, "", false)[2], "--")
+})
+
+test("buildHostListItems supports flat, grouped, collapsed, and search auto-expand modes", () => {
+  const demo = M.buildDemoState()
+  const sorted = M.filterAndSortHosts(demo.hosts, "", "all", {})
+
+  // Flat mode
+  const flat = M.buildHostListItems(sorted, false, {}, "")
+  assert.equal(flat.rows.length, 4)
+  assert.equal(flat.visibleHosts.length, 4)
+
+  // Grouped mode creates Homelab + Production headers
+  const grouped = M.buildHostListItems(sorted, true, {}, "")
+  const headers = [...grouped.rows].filter((r) => r.kind === "header").map((r) => r.groupKey)
+  assert.deepEqual(headers, ["Homelab", "Production"])
+  assert.equal(grouped.visibleHosts.length, 4)
+
+  // Collapsing Production hides its 2 hosts when not searching
+  const collapsedMap = M.parseCollapsedGroups(M.toggleCollapsedGroup("", "Production"))
+  const collapsed = M.buildHostListItems(sorted, true, collapsedMap, "")
+  assert.equal(collapsed.visibleHosts.length, 2)
+
+  // Searching auto-expands collapsed groups matching the query (including group name)
+  const searched = M.buildHostListItems(M.filterAndSortHosts(demo.hosts, "production", "all", {}), true, collapsedMap, "production")
+  assert.equal(searched.visibleHosts.length, 2)
 })
 
 test("buildBarTooltip neutralizes dynamic values", () => {
