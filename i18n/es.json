@@ -99,5 +99,10 @@
   "error.ztTokenFailed": "No se pudo validar el token de ZeroTier",
   "network.pasteToken": "Pegar",
   "network.pasteTokenTooltip": "Pegar token del portapapeles",
-  "error.clipboardEmpty": "El portapapeles está vacío"
+  "error.clipboardEmpty": "El portapapeles está vacío",
+  "action.connectAs": "Conectar a %1 como otro usuario",
+  "connectAs.title": "Conectar a %1 como:",
+  "connectAs.placeholder": "usuario…",
+  "connectAs.quickUsers": "Rápido:",
+  "network.chooseUserTooltip": "Elegir usuario SSH para %1 (se recuerda por dispositivo)"
 }

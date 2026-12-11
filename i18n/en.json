@@ -99,5 +99,10 @@
   "error.ztTokenFailed": "Could not validate ZeroTier API token",
   "network.pasteToken": "Paste",
   "network.pasteTokenTooltip": "Paste token from clipboard",
-  "error.clipboardEmpty": "Clipboard is empty"
+  "error.clipboardEmpty": "Clipboard is empty",
+  "action.connectAs": "Connect to %1 as another user",
+  "connectAs.title": "Connect to %1 as:",
+  "connectAs.placeholder": "username…",
+  "connectAs.quickUsers": "Quick:",
+  "network.chooseUserTooltip": "Choose SSH username for %1 (remembered per device)"
 }

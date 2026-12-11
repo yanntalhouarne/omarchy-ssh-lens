@@ -99,5 +99,10 @@
   "error.ztTokenFailed": "Não foi possível validar o token ZeroTier",
   "network.pasteToken": "Colar",
   "network.pasteTokenTooltip": "Colar token da área de transferência",
-  "error.clipboardEmpty": "A área de transferência está vazia"
+  "error.clipboardEmpty": "A área de transferência está vazia",
+  "action.connectAs": "Conectar a %1 como outro usuário",
+  "connectAs.title": "Conectar a %1 como:",
+  "connectAs.placeholder": "usuário…",
+  "connectAs.quickUsers": "Rápido:",
+  "network.chooseUserTooltip": "Escolher usuário SSH para %1 (lembrado por dispositivo)"
 }

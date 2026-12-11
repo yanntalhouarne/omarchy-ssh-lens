@@ -39,6 +39,7 @@ Item {
   property var ztInfo: ({ hasToken: false, hasInterface: false, networkCount: 0, error: "" })
   property var tsInfo: ({ available: false, peerCount: 0 })
   property string defaultNetUser: ""
+  property var deviceUsersMap: ({})
   property string pastedZtToken: ""
   property string startingTunnelId: ""
   property string toastText: ""
@@ -56,12 +57,13 @@ Item {
   property bool showAddTunnel: false
   property string newTunMode: "local" // "local" | "remote" | "dynamic"
   property int armedDisconnectPid: 0
+  property var connectAsTarget: null
 
   signal tabSelected(string tab)
   signal closeRequested()
   signal refreshRequested()
   signal editConfigRequested()
-  signal connectRequested(var host)
+  signal connectRequested(var host, string overrideUser)
   signal sftpRequested(var host)
   signal copyCommandRequested(var host)
   signal toggleFavoriteRequested(string hostId)
@@ -74,7 +76,7 @@ Item {
   signal pasteZtTokenRequested()
   signal openZtAccountRequested()
   signal defaultNetUserChangedReq(string user)
-  signal connectNetworkDeviceRequested(var dev, string user)
+  signal connectNetworkDeviceRequested(var dev, string user, bool remember)
   signal saveNetworkBookmarkRequested(var dev, string user)
   signal startTunnelRequested(var tun)
   signal stopTunnelRequested(int pid, int startTime, string label)
@@ -99,6 +101,7 @@ Item {
 
   readonly property var filteredHosts: Model.filterAndSortHosts(hosts, searchQuery, hostFilter, favoritesMap)
   readonly property var filteredNetDevices: Model.filterNetworkDevices(networkDevices, "", netSourceFilter, netSshOnly)
+  readonly property var suggestedUsers: Model.collectSuggestedUsers(hosts, deviceUsersMap, defaultNetUser)
   readonly property bool ztHasToken: Boolean(ztInfo && ztInfo.hasToken)
   readonly property bool ztSetupVisible: showZtSetup || (!ztHasToken && Boolean(ztInfo && ztInfo.hasInterface) && !ztBannerDismissed)
   readonly property var mergedTunnels: Model.mergeTunnelsWithActive(configTunnels, customTunnels, activeTunnels)
@@ -129,7 +132,36 @@ Item {
     showAddBookmark = false
     showAddTunnel = false
     showZtSetup = false
+    connectAsTarget = null
     armedDisconnectPid = 0
+  }
+
+  function openConnectAs(kind, item, currentUser) {
+    if (!item) return
+    var title = kind === "network"
+      ? (item.matchedAlias || item.name || item.ip)
+      : (item.alias || item.hostname)
+    connectAsTarget = {
+      kind: kind,
+      item: item,
+      title: String(title || "host"),
+      defaultUser: String(currentUser || "")
+    }
+    connectAsInput.text = String(currentUser || "")
+    connectAsInput.forceActiveFocus()
+    connectAsInput.selectAll()
+  }
+
+  function submitConnectAs(chosenUser) {
+    var tgt = connectAsTarget
+    if (!tgt) return
+    var u = String(chosenUser || "").trim()
+    connectAsTarget = null
+    if (tgt.kind === "network") {
+      connectNetworkDeviceRequested(tgt.item, u, true)
+    } else {
+      connectRequested(tgt.item, u)
+    }
   }
 
   Timer {
@@ -166,6 +198,7 @@ Item {
 
   onActiveTabChanged: {
     armedDisconnectPid = 0
+    connectAsTarget = null
     if (open && activeTab === "hosts" && !showAddBookmark) {
       searchInput.forceActiveFocus()
     }
@@ -179,7 +212,9 @@ Item {
 
     Keys.onPressed: function(event) {
       if (event.key === Qt.Key_Escape) {
-        if (popup.showAddBookmark || popup.showAddTunnel || popup.showZtSetup) {
+        if (popup.connectAsTarget !== null) {
+          popup.connectAsTarget = null
+        } else if (popup.showAddBookmark || popup.showAddTunnel || popup.showZtSetup) {
           popup._resetForms()
         } else if (popup.searchQuery !== "") {
           popup.searchQuery = ""
@@ -187,7 +222,7 @@ Item {
           popup.closeRequested()
         }
         event.accepted = true
-      } else if (!searchInput.activeFocus && !netUserInput.activeFocus && !ztTokenInput.activeFocus && !bmLabelInput.activeFocus && !bmHostInput.activeFocus && !bmUserInput.activeFocus && !bmPortInput.activeFocus && !tunLabelInput.activeFocus && !tunHostInput.activeFocus && !tunLocalPortInput.activeFocus && !tunRemoteHostInput.activeFocus && !tunRemotePortInput.activeFocus) {
+      } else if (!searchInput.activeFocus && !connectAsInput.activeFocus && !netUserInput.activeFocus && !ztTokenInput.activeFocus && !bmLabelInput.activeFocus && !bmHostInput.activeFocus && !bmUserInput.activeFocus && !bmPortInput.activeFocus && !tunLabelInput.activeFocus && !tunHostInput.activeFocus && !tunLocalPortInput.activeFocus && !tunRemoteHostInput.activeFocus && !tunRemotePortInput.activeFocus) {
         if (event.key === Qt.Key_1) { popup.tabSelected("hosts"); event.accepted = true }
         else if (event.key === Qt.Key_2) { popup.tabSelected("network"); event.accepted = true }
         else if (event.key === Qt.Key_3) { popup.tabSelected("tunnels"); event.accepted = true }
@@ -339,6 +374,145 @@ Item {
         }
       }
 
+      // ===================== SHARED INLINE "CONNECT AS USER" BAR =====================
+      Rectangle {
+        visible: popup.connectAsTarget !== null
+        width: parent.width
+        implicitHeight: visible ? caCol.implicitHeight + Style.space(14) : 0
+        radius: popup._cardRadius()
+        color: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.11)
+        border.width: Style.spacing.hairline
+        border.color: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.50)
+
+        Column {
+          id: caCol
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: parent.top
+          anchors.margins: Style.space(8)
+          spacing: Style.space(6)
+
+          RowLayout {
+            width: parent.width
+            spacing: Style.space(6)
+
+            PlainText {
+              text: "󰀄"
+              color: popup.accent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.bodySmall
+            }
+
+            PlainText {
+              text: popup.connectAsTarget
+                ? strings.t("connectAs.title").arg(popup.connectAsTarget.title)
+                : ""
+              color: popup.fg
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+              font.bold: true
+              elide: Text.ElideRight
+              Layout.maximumWidth: Style.space(220)
+            }
+
+            Rectangle {
+              Layout.fillWidth: true
+              implicitHeight: Style.space(26)
+              radius: Math.max(2, popup._cardRadius() - 2)
+              color: popup.inputBg
+              border.width: Style.spacing.hairline
+              border.color: connectAsInput.activeFocus ? popup.accent : popup.cardBorder
+
+              PlainText {
+                visible: connectAsInput.text === ""
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left
+                anchors.leftMargin: Style.space(8)
+                text: strings.t("connectAs.placeholder")
+                color: popup.muted
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+              }
+
+              TextInput {
+                id: connectAsInput
+                anchors.fill: parent
+                leftPadding: Style.space(8)
+                rightPadding: Style.space(8)
+                verticalAlignment: TextInput.AlignVCenter
+                selectByMouse: true
+                activeFocusOnPress: true
+                maximumLength: 64
+                color: popup.fg
+                selectionColor: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.35)
+                selectedTextColor: popup.fg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+                clip: true
+                onAccepted: popup.submitConnectAs(text)
+                Keys.onEscapePressed: function(e) {
+                  popup.connectAsTarget = null
+                  e.accepted = true
+                }
+              }
+            }
+
+            Button {
+              text: strings.t("action.connect")
+              iconText: "󰆍"
+              fontSize: Style.font.caption
+              iconSize: Style.font.caption
+              bordered: true
+              horizontalPadding: Style.space(8)
+              verticalPadding: Style.space(3)
+              foreground: popup.fg
+              accent: popup.accent
+              onClicked: popup.submitConnectAs(connectAsInput.text)
+            }
+
+            Button {
+              iconText: "󰅖"
+              iconSize: Style.font.caption
+              horizontalPadding: Style.space(4)
+              verticalPadding: Style.space(3)
+              foreground: popup.muted
+              onClicked: popup.connectAsTarget = null
+            }
+          }
+
+          // Quick 1-click user chips (clicking connects immediately & remembers per device)
+          Flow {
+            width: parent.width
+            spacing: Style.space(4)
+
+            PlainText {
+              text: strings.t("connectAs.quickUsers")
+              color: popup.muted
+              font.family: Style.font.family
+              font.pixelSize: Math.max(9, Style.font.caption - 1)
+              height: Style.space(20)
+              verticalAlignment: Text.AlignVCenter
+            }
+
+            Repeater {
+              model: popup.suggestedUsers
+              delegate: Button {
+                required property string modelData
+                text: modelData
+                selected: connectAsInput.text.trim() === modelData
+                bordered: true
+                fontSize: Math.max(9, Style.font.caption - 1)
+                horizontalPadding: Style.space(7)
+                verticalPadding: Style.space(1)
+                foreground: popup.fg
+                accent: popup.accent
+                onClicked: popup.submitConnectAs(modelData)
+              }
+            }
+          }
+        }
+      }
+
       // ===================== TAB 1: HOSTS =====================
       Column {
         visible: popup.activeTab === "hosts"
@@ -403,7 +577,7 @@ Item {
                 Keys.onReturnPressed: function(e) {
                   if (popup.filteredHosts.length > 0) {
                     var idx = Math.max(0, Math.min(popup.selectedIndex, popup.filteredHosts.length - 1))
-                    popup.connectRequested(popup.filteredHosts[idx])
+                    popup.connectRequested(popup.filteredHosts[idx], "")
                   }
                   e.accepted = true
                 }
@@ -697,7 +871,7 @@ Item {
               bordered: true
               foreground: popup.fg
               accent: popup.accent
-              onClicked: popup.connectRequested(popup.lastHostObj)
+              onClicked: popup.connectRequested(popup.lastHostObj, "")
             }
           }
         }
@@ -793,7 +967,7 @@ Item {
                       MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: popup.connectRequested(hCard.modelData)
+                        onClicked: popup.connectRequested(hCard.modelData, "")
                       }
 
                       Column {
@@ -933,6 +1107,17 @@ Item {
                       }
 
                       Button {
+                        visible: hCard.isHot
+                        iconText: "󰀄"
+                        iconSize: Style.font.caption
+                        tooltipText: Model.neutralizeMarkup(strings.t("action.connectAs").arg(hCard.modelData.alias), 64)
+                        horizontalPadding: Style.space(4)
+                        verticalPadding: Style.space(3)
+                        foreground: popup.muted
+                        onClicked: popup.openConnectAs("host", hCard.modelData, hCard.modelData.user || popup.defaultNetUser)
+                      }
+
+                      Button {
                         visible: hCard.isHot && hCard.modelData.source === "bookmark"
                         iconText: "󰅖"
                         iconSize: Style.font.caption
@@ -953,7 +1138,8 @@ Item {
                         bordered: true
                         foreground: popup.fg
                         accent: popup.accent
-                        onClicked: popup.connectRequested(hCard.modelData)
+                        onClicked: popup.connectRequested(hCard.modelData, "")
+                        onRightClicked: popup.openConnectAs("host", hCard.modelData, hCard.modelData.user || popup.defaultNetUser)
                       }
                     }
                   }
@@ -1336,6 +1522,7 @@ Item {
                   required property var modelData
                   readonly property bool isHot: dHover.hovered
                   readonly property string srcLabel: modelData.source === "zerotier" ? "ZeroTier" : (modelData.source === "tailscale" ? "Tailscale" : "LAN")
+                  readonly property string effectiveUser: Model.resolveDeviceUser(modelData, popup.deviceUsersMap, netUserInput.text.trim() || popup.defaultNetUser)
 
                   width: netCol.width
                   height: Style.space(44)
@@ -1371,7 +1558,7 @@ Item {
                       MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: popup.connectNetworkDeviceRequested(dCard.modelData, netUserInput.text.trim())
+                        onClicked: popup.connectNetworkDeviceRequested(dCard.modelData, dCard.effectiveUser, false)
                       }
 
                       Column {
@@ -1475,7 +1662,19 @@ Item {
                         horizontalPadding: Style.space(4)
                         verticalPadding: Style.space(3)
                         foreground: popup.accent
-                        onClicked: popup.saveNetworkBookmarkRequested(dCard.modelData, netUserInput.text.trim())
+                        onClicked: popup.saveNetworkBookmarkRequested(dCard.modelData, dCard.effectiveUser)
+                      }
+
+                      Button {
+                        text: dCard.effectiveUser || strings.t("bookmark.userPlaceholder")
+                        iconText: "󰀄"
+                        fontSize: Style.font.caption
+                        iconSize: Style.font.caption
+                        tooltipText: Model.neutralizeMarkup(strings.t("network.chooseUserTooltip").arg(dCard.modelData.name), 80)
+                        horizontalPadding: Style.space(6)
+                        verticalPadding: Style.space(3)
+                        foreground: popup.accent
+                        onClicked: popup.openConnectAs("network", dCard.modelData, dCard.effectiveUser)
                       }
 
                       Button {
@@ -1488,7 +1687,8 @@ Item {
                         bordered: true
                         foreground: popup.fg
                         accent: popup.accent
-                        onClicked: popup.connectNetworkDeviceRequested(dCard.modelData, netUserInput.text.trim())
+                        onClicked: popup.connectNetworkDeviceRequested(dCard.modelData, dCard.effectiveUser, false)
+                        onRightClicked: popup.openConnectAs("network", dCard.modelData, dCard.effectiveUser)
                       }
                     }
                   }

@@ -99,5 +99,10 @@
   "error.ztTokenFailed": "ZeroTier API-Token konnte nicht geprüft werden",
   "network.pasteToken": "Einfügen",
   "network.pasteTokenTooltip": "Token aus Zwischenablage einfügen",
-  "error.clipboardEmpty": "Zwischenablage ist leer"
+  "error.clipboardEmpty": "Zwischenablage ist leer",
+  "action.connectAs": "Mit %1 als anderer Benutzer verbinden",
+  "connectAs.title": "Verbinden mit %1 als:",
+  "connectAs.placeholder": "Benutzername…",
+  "connectAs.quickUsers": "Schnell:",
+  "network.chooseUserTooltip": "SSH-Benutzername für %1 wählen (pro Gerät gespeichert)"
 }

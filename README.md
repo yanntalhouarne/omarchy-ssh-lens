@@ -14,7 +14,7 @@ A zero-password SSH host picker, port-forward tunnel manager, `ssh-agent` inspec
   - One-click **Connect** (in your Omarchy terminal), **SFTP** (`sftp` terminal or SFTP-capable file manager), **Copy `ssh` command** (stdin-only `wl-copy`), **Star/Pin**, **Resume Last**, and optional **Quick Bookmarks** stored in plugin settings so `~/.ssh/config` stays untouched.
 - **Network tab (Online ZeroTier, Tailscale & LAN discovery):**
   - **ZeroTier:** Connects over strict HTTPS to the ZeroTier Central API (`api.zerotier.com`, using a personal API token stored `0600` locally via stdin) to list only **online/authorized** devices with their real names and managed IPs—plus a zero-token passive fallback using local `zt*` kernel neighbors (`ip -j neigh`).
-  - **Tailscale & LAN:** Auto-detects online Tailscale peers (`tailscale status --json`) and LAN SSH devices (Avahi `_ssh._tcp` + active neighbors), runs a non-intrusive SSH-2.0 banner check on port 22, auto-matches `~/.ssh/config` aliases, and lets you connect or save as a Quick Bookmark in one click.
+  - **Tailscale & LAN:** Auto-detects online Tailscale peers (`tailscale status --json`) and LAN SSH devices (Avahi `_ssh._tcp` + active neighbors), runs a non-intrusive SSH-2.0 banner check on port 22, auto-matches `~/.ssh/config` aliases, lets you choose a per-session or remembered per-device username (`󰀄`), and connects or saves as a Quick Bookmark in one click.
 - **Tunnels tab (Local, Remote & SOCKS5):**
   - Auto-discovers `LocalForward`, `RemoteForward`, and `DynamicForward` entries from `~/.ssh/config` alongside reusable saved tunnels.
   - One-click **Start / Stop** using non-interactive `BatchMode=yes` and `ExitOnForwardFailure=yes`, with live uptime, **Open in browser**, and **Copy endpoint** buttons.

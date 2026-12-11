@@ -28,6 +28,7 @@
       "customBookmarks": "[]",
       "customTunnels": "[]",
       "defaultNetUser": "",
+      "deviceUsers": "{}",
       "probeTimeoutMs": 1200,
       "showSessionPill": true
     },
@@ -66,6 +67,13 @@
         "label": "Default SSH user for discovered devices",
         "description": "Username used when connecting to newly discovered ZeroTier, Tailscale, or LAN devices not yet in ~/.ssh/config. Leave empty to use your local username.",
         "defaultValue": ""
+      },
+      {
+        "key": "deviceUsers",
+        "type": "string",
+        "label": "Remembered per-device usernames (JSON)",
+        "description": "Per-IP SSH usernames remembered automatically when choosing a username on the Network tab.",
+        "defaultValue": "{}"
       },
       {
         "key": "probeTimeoutMs",

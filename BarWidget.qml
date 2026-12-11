@@ -24,12 +24,14 @@ BarWidget {
   readonly property string customBookmarksRaw: String(setting("customBookmarks", "[]") || "[]")
   readonly property string customTunnelsRaw: String(setting("customTunnels", "[]") || "[]")
   readonly property string configuredNetUser: String(setting("defaultNetUser", "") || "")
+  readonly property string deviceUsersRaw: String(setting("deviceUsers", "{}") || "{}")
   readonly property int probeTimeoutMs: Math.max(400, Math.min(4000, Math.round(Number(setting("probeTimeoutMs", 1200)) || 1200)))
   readonly property bool showSessionPill: setting("showSessionPill", true) !== false
 
   readonly property var favoritesMap: Model.parseFavorites(favoriteHostsRaw)
   readonly property var customBookmarks: Model.parseCustomBookmarks(customBookmarksRaw)
   readonly property var customTunnels: Model.parseCustomTunnels(customTunnelsRaw)
+  readonly property var deviceUsersMap: Model.parseDeviceUsers(deviceUsersRaw)
 
   // Live helper state
   property bool sshInstalled: true
@@ -213,48 +215,57 @@ BarWidget {
     _persistPatch({ defaultNetUser: clean })
   }
 
-  function connectNetworkDevice(dev, fallbackUser) {
+  function connectNetworkDevice(dev, chosenUser, remember) {
     if (!dev) return
-    var argv = Model.buildNetworkConnectArgs(dev, fallbackUser || effectiveDefaultUser)
+    var effectiveU = Model.sanitizeUser(chosenUser) || Model.resolveDeviceUser(dev, deviceUsersMap, effectiveDefaultUser)
+    var argv = Model.buildNetworkConnectArgs(dev, effectiveU)
     if (!argv) {
       _showToast(strings.t("error.invalidHost"), true)
       return
     }
+    if (remember && dev.ip && effectiveU) {
+      _persistPatch({ deviceUsers: Model.setDeviceUser(deviceUsersRaw, dev.ip, effectiveU) })
+    }
+    var targetName = dev.matchedAlias || dev.name || dev.ip
+    var label = effectiveU ? (effectiveU + "@" + targetName) : targetName
     if (demoMode) {
-      _showToast(strings.t("toast.launched").arg(dev.matchedAlias || dev.name || dev.ip), false)
+      _showToast(strings.t("toast.launched").arg(label), false)
       return
     }
     Quickshell.execDetached(argv)
-    _showToast(strings.t("toast.launched").arg(dev.matchedAlias || dev.name || dev.ip), false)
+    _showToast(strings.t("toast.launched").arg(label), false)
     close()
     postActionTimer.restart()
   }
 
   function saveNetworkDeviceBookmark(dev, fallbackUser) {
     if (!dev) return
+    var u = Model.resolveDeviceUser(dev, deviceUsersMap, fallbackUser || effectiveDefaultUser)
     addBookmark({
       label: dev.name || dev.ip,
       host: dev.ip,
-      user: dev.matchedUser || fallbackUser || effectiveDefaultUser,
+      user: u,
       port: dev.port || 22,
       proxyJump: ""
     })
   }
 
-  function connectHost(host) {
+  function connectHost(host, overrideUser) {
     if (!host) return
-    var argv = Model.buildSshTerminalArgs(host)
+    var cleanOv = Model.sanitizeUser(overrideUser)
+    var argv = Model.buildSshTerminalArgs(host, cleanOv)
     if (!argv) {
       _showToast(strings.t("error.invalidHost"), true)
       return
     }
     _persistPatch({ lastHost: host.id || host.alias })
+    var label = cleanOv ? (cleanOv + "@" + host.alias) : host.alias
     if (demoMode) {
-      _showToast(strings.t("toast.launched").arg(host.alias), false)
+      _showToast(strings.t("toast.launched").arg(label), false)
       return
     }
     Quickshell.execDetached(argv)
-    _showToast(strings.t("toast.launched").arg(host.alias), false)
+    _showToast(strings.t("toast.launched").arg(label), false)
     close()
     postActionTimer.restart()
   }
@@ -817,6 +828,7 @@ BarWidget {
       ztInfo: root.effectiveZtInfo
       tsInfo: root.effectiveTsInfo
       defaultNetUser: root.effectiveDefaultUser
+      deviceUsersMap: root.deviceUsersMap
       pastedZtToken: root.pastedZtToken
       startingTunnelId: root.startingTunnelId
       toastText: root.toastText
@@ -834,10 +846,10 @@ BarWidget {
       onPasteZtTokenRequested: root.pasteZeroTierTokenFromClipboard()
       onOpenZtAccountRequested: root.openZeroTierAccountPage()
       onDefaultNetUserChangedReq: function(u) { root.setDefaultNetUser(u) }
-      onConnectNetworkDeviceRequested: function(dev, u) { root.connectNetworkDevice(dev, u) }
+      onConnectNetworkDeviceRequested: function(dev, u, remember) { root.connectNetworkDevice(dev, u, remember) }
       onSaveNetworkBookmarkRequested: function(dev, u) { root.saveNetworkDeviceBookmark(dev, u) }
       onEditConfigRequested: root.openConfigInEditor()
-      onConnectRequested: function(host) { root.connectHost(host) }
+      onConnectRequested: function(host, overrideUser) { root.connectHost(host, overrideUser) }
       onSftpRequested: function(host) { root.openSftp(host) }
       onCopyCommandRequested: function(host) {
         var cmd = Model.buildSshCommandDisplay(host)

@@ -99,5 +99,10 @@
   "error.ztTokenFailed": "Impossible de valider le jeton ZeroTier",
   "network.pasteToken": "Coller",
   "network.pasteTokenTooltip": "Coller le jeton du presse-papiers",
-  "error.clipboardEmpty": "Le presse-papiers est vide"
+  "error.clipboardEmpty": "Le presse-papiers est vide",
+  "action.connectAs": "Connecter à %1 avec un autre utilisateur",
+  "connectAs.title": "Connecter à %1 en tant que :",
+  "connectAs.placeholder": "utilisateur…",
+  "connectAs.quickUsers": "Rapide :",
+  "network.chooseUserTooltip": "Choisir l'utilisateur SSH pour %1 (mémorisé par appareil)"
 }

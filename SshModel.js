@@ -356,18 +356,21 @@ function filterAndSortHosts(hosts, query, filterMode, favMap) {
   return out
 }
 
-function buildSshTerminalArgs(host) {
+function buildSshTerminalArgs(host, overrideUser) {
   if (!host) return null
   var target = sanitizeHostTarget(host.source === "bookmark" ? host.hostname : (host.alias || host.target))
   if (!target) return null
   var argv = ["xdg-terminal-exec", "ssh"]
+  var ov = sanitizeUser(overrideUser)
   if (host.source === "bookmark") {
-    var user = sanitizeUser(host.user)
+    var user = ov || sanitizeUser(host.user)
     var port = sanitizePort(host.port, 1, 65535)
     var pj = sanitizeHostTarget(host.proxyJump)
     if (user) argv.push("-l", user)
     if (port && port !== 22) argv.push("-p", String(port))
     if (pj) argv.push("-J", pj)
+  } else if (ov) {
+    argv.push("-l", ov)
   }
   argv.push("--", target)
   return argv
@@ -422,18 +425,83 @@ function buildSftpLaunchArgs(host, sftpGui) {
   return argv
 }
 
-function buildNetworkConnectArgs(dev, fallbackUser) {
+function parseDeviceUsers(raw) {
+  var map = {}
+  try {
+    var parsed = typeof raw === "string" ? JSON.parse(raw || "{}") : raw
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return map
+    var keys = Object.keys(parsed)
+    for (var i = 0; i < Math.min(keys.length, 80); i++) {
+      var k = sanitizeHostTarget(keys[i])
+      var u = sanitizeUser(parsed[keys[i]])
+      if (k && u) map[k] = u
+    }
+  } catch (e) {
+    return {}
+  }
+  return map
+}
+
+function setDeviceUser(raw, ipOrKey, user) {
+  var k = sanitizeHostTarget(ipOrKey)
+  if (!k) return String(raw || "{}")
+  var map = parseDeviceUsers(raw)
+  var u = sanitizeUser(user)
+  if (u) map[k] = u
+  else delete map[k]
+  return JSON.stringify(map)
+}
+
+function resolveDeviceUser(dev, deviceUsersMap, fallbackUser) {
+  if (!dev) return sanitizeUser(fallbackUser)
+  var m = deviceUsersMap || {}
+  if (dev.ip && m[dev.ip]) return sanitizeUser(m[dev.ip])
+  if (dev.matchedUser) return sanitizeUser(dev.matchedUser)
+  return sanitizeUser(fallbackUser)
+}
+
+function collectSuggestedUsers(hosts, deviceUsersMap, fallbackUser) {
+  var out = []
+  var seen = {}
+  function pushUser(raw) {
+    var u = sanitizeUser(raw)
+    if (!u || seen[u] || out.length >= 7) return
+    seen[u] = true
+    out.push(u)
+  }
+  pushUser(fallbackUser)
+  var hs = toArray(hosts)
+  for (var i = 0; i < hs.length; i++) {
+    if (hs[i] && hs[i].user) pushUser(hs[i].user)
+  }
+  if (deviceUsersMap && typeof deviceUsersMap === "object") {
+    var dk = Object.keys(deviceUsersMap)
+    for (var j = 0; j < dk.length; j++) pushUser(deviceUsersMap[dk[j]])
+  }
+  var common = ["root", "pi", "ubuntu", "admin", "debian"]
+  for (var c = 0; c < common.length; c++) pushUser(common[c])
+  return out
+}
+
+function buildNetworkConnectArgs(dev, chosenUser) {
   if (!dev) return null
+  var user = sanitizeUser(chosenUser)
   if (dev.matchedAlias) {
     var alias = sanitizeHostTarget(dev.matchedAlias)
-    if (alias) return ["xdg-terminal-exec", "ssh", "--", alias]
+    if (alias) {
+      var matchedU = sanitizeUser(dev.matchedUser)
+      if (user && user !== matchedU) {
+        return ["xdg-terminal-exec", "ssh", "-l", user, "--", alias]
+      }
+      return ["xdg-terminal-exec", "ssh", "--", alias]
+    }
   }
   var ip = sanitizeHostTarget(dev.ip)
   if (!ip) return null
-  var user = sanitizeUser(dev.matchedUser || fallbackUser)
+  var finalUser = user || sanitizeUser(dev.matchedUser)
   var port = sanitizePort(dev.port, 1, 65535)
   var argv = ["xdg-terminal-exec", "ssh"]
-  if (user) argv.push("-l", user)
+  if (finalUser) argv.push("-l", finalUser)
   if (port && port !== 22) argv.push("-p", String(port))
   argv.push("--", ip)
   return argv

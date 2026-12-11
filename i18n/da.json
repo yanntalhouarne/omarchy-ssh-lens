@@ -99,5 +99,10 @@
   "error.ztTokenFailed": "Kunne ikke validere ZeroTier API-token",
   "network.pasteToken": "Indsæt",
   "network.pasteTokenTooltip": "Indsæt token fra udklipsholder",
-  "error.clipboardEmpty": "Udklipsholderen er tom"
+  "error.clipboardEmpty": "Udklipsholderen er tom",
+  "action.connectAs": "Forbind til %1 som en anden bruger",
+  "connectAs.title": "Forbind til %1 som:",
+  "connectAs.placeholder": "brugernavn…",
+  "connectAs.quickUsers": "Hurtig:",
+  "network.chooseUserTooltip": "Vælg SSH-brugernavn til %1 (huskes pr. enhed)"
 }

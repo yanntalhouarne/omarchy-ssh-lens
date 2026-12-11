@@ -99,5 +99,10 @@
   "error.ztTokenFailed": "ZeroTier API トークンを検証できませんでした",
   "network.pasteToken": "貼り付け",
   "network.pasteTokenTooltip": "クリップボードからトークンを貼り付け",
-  "error.clipboardEmpty": "クリップボードが空です"
+  "error.clipboardEmpty": "クリップボードが空です",
+  "action.connectAs": "別ユーザーで %1 に接続",
+  "connectAs.title": "%1 へ接続するユーザー:",
+  "connectAs.placeholder": "ユーザー名…",
+  "connectAs.quickUsers": "候補:",
+  "network.chooseUserTooltip": "%1 の SSH ユーザー名を選択（端末ごとに記憶）"
 }

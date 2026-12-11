@@ -99,11 +99,31 @@ test("buildNetworkConnectArgs and filterNetworkDevices handle alias matching and
   const ztSsh = [...M.filterNetworkDevices(demo.network.devices, "", "zerotier", true)]
   assert.equal(ztSsh.length, 2)
 
-  // Matched ~/.ssh/config alias takes precedence
-  const matched = [...M.buildNetworkConnectArgs(demo.network.devices[0], "fallback")]
+  // Matched ~/.ssh/config alias takes precedence when user matches
+  const matched = [...M.buildNetworkConnectArgs(demo.network.devices[0], "pi")]
   assert.deepEqual(matched, ["xdg-terminal-exec", "ssh", "--", "ha-coap"])
 
-  // Unmatched discovered IP uses fallback user
+  // Explicit per-session override passes -l even for matched alias
+  const matchedOverride = [...M.buildNetworkConnectArgs(demo.network.devices[0], "root")]
+  assert.deepEqual(matchedOverride, ["xdg-terminal-exec", "ssh", "-l", "root", "--", "ha-coap"])
+
+  // Hosts tab per-session override passes -l without modifying ~/.ssh/config
+  const hostOverride = [...M.buildSshTerminalArgs({ source: "config", alias: "pve-lab" }, "admin")]
+  assert.deepEqual(hostOverride, ["xdg-terminal-exec", "ssh", "-l", "admin", "--", "pve-lab"])
+
+  // Per-device remembered user storage & priority resolution
+  const saved = M.setDeviceUser("{}", "10.243.254.15", "ubuntu")
+  const userMap = M.parseDeviceUsers(saved)
+  assert.equal(M.resolveDeviceUser(demo.network.devices[1], userMap, "yann"), "ubuntu")
+  assert.equal(M.resolveDeviceUser(demo.network.devices[0], userMap, "yann"), "pi")
+
+  // Suggested user chips deduplicate and include config + remembered + common users
+  const chips = [...M.collectSuggestedUsers(demo.hosts, userMap, "yann")]
+  assert.ok(chips.includes("yann"))
+  assert.ok(chips.includes("root"))
+  assert.ok(chips.includes("ubuntu"))
+
+  // Unmatched discovered IP uses chosen user
   const direct = [...M.buildNetworkConnectArgs(demo.network.devices[1], "yann")]
   assert.deepEqual(direct, ["xdg-terminal-exec", "ssh", "-l", "yann", "--", "10.243.254.15"])
 
