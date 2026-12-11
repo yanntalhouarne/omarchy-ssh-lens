@@ -944,10 +944,12 @@ Item {
             id: hostsFlick
             anchors.fill: parent
             anchors.margins: Style.space(6)
+            anchors.rightMargin: hostsFlick.contentHeight > hostsFlick.height ? Style.space(11) : Style.space(6)
             contentWidth: width
             contentHeight: hostsCol.implicitHeight
             clip: true
             interactive: contentHeight > height
+            boundsBehavior: Flickable.StopAtBounds
 
             Column {
               id: hostsCol
@@ -1186,6 +1188,17 @@ Item {
                 }
               }
             }
+          }
+
+          Rectangle {
+            visible: hostsFlick.contentHeight > hostsFlick.height
+            anchors.right: parent.right
+            anchors.rightMargin: Style.space(3)
+            y: Style.space(6) + Math.max(0, Math.min(1, hostsFlick.visibleArea.yPosition)) * (parent.height - Style.space(12))
+            width: 3
+            height: Math.max(Style.space(22), Math.min(1, hostsFlick.visibleArea.heightRatio) * (parent.height - Style.space(12)))
+            radius: 2
+            color: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.55)
           }
         }
 
@@ -1520,7 +1533,7 @@ Item {
         // Discovered online devices card
         Rectangle {
           width: parent.width
-          implicitHeight: Math.min(Style.space(290), Math.max(Style.space(120), netCol.implicitHeight + Style.space(14)))
+          implicitHeight: Math.min(Style.space(340), Math.max(Style.space(120), netCol.implicitHeight + Style.space(14)))
           radius: popup._cardRadius()
           color: popup.cardBg
           border.width: Style.spacing.hairline
@@ -1545,10 +1558,12 @@ Item {
             id: netFlick
             anchors.fill: parent
             anchors.margins: Style.space(6)
+            anchors.rightMargin: netFlick.contentHeight > netFlick.height ? Style.space(11) : Style.space(6)
             contentWidth: width
             contentHeight: netCol.implicitHeight
             clip: true
             interactive: contentHeight > height
+            boundsBehavior: Flickable.StopAtBounds
 
             Column {
               id: netCol
@@ -1736,13 +1751,34 @@ Item {
               }
             }
           }
+
+          // Subtle scrollbar indicator so users immediately see when more devices lie below
+          Rectangle {
+            visible: netFlick.contentHeight > netFlick.height
+            anchors.right: parent.right
+            anchors.rightMargin: Style.space(3)
+            y: Style.space(6) + Math.max(0, Math.min(1, netFlick.visibleArea.yPosition)) * (parent.height - Style.space(12))
+            width: 3
+            height: Math.max(Style.space(22), Math.min(1, netFlick.visibleArea.heightRatio) * (parent.height - Style.space(12)))
+            radius: 2
+            color: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.55)
+          }
         }
 
         // Network tab footer
         RowLayout {
           width: parent.width
           PlainText {
-            text: strings.t("network.footerNote")
+            text: {
+              var total = popup.filteredNetDevices.length
+              var sshCnt = 0
+              for (var i = 0; i < total; i++) {
+                if (popup.filteredNetDevices[i] && popup.filteredNetDevices[i].sshOpen) sshCnt++
+              }
+              return total > 0
+                ? strings.t("network.countSummary").arg(total).arg(sshCnt)
+                : strings.t("network.footerNote")
+            }
             color: popup.muted
             font.family: Style.font.family
             font.pixelSize: Style.font.caption

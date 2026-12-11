@@ -104,5 +104,6 @@
   "connectAs.title": "Connect to %1 as:",
   "connectAs.placeholder": "username…",
   "connectAs.quickUsers": "Quick:",
-  "network.chooseUserTooltip": "Choose SSH username for %1 (remembered per device)"
+  "network.chooseUserTooltip": "Choose SSH username for %1 (remembered per device)",
+  "network.countSummary": "%1 online · %2 with SSH (scroll for more)"
 }

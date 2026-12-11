@@ -104,5 +104,6 @@
   "connectAs.title": "Forbind til %1 som:",
   "connectAs.placeholder": "brugernavn…",
   "connectAs.quickUsers": "Hurtig:",
-  "network.chooseUserTooltip": "Vælg SSH-brugernavn til %1 (huskes pr. enhed)"
+  "network.chooseUserTooltip": "Vælg SSH-brugernavn til %1 (huskes pr. enhed)",
+  "network.countSummary": "%1 online · %2 med SSH (rul for flere)"
 }

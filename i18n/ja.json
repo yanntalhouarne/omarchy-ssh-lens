@@ -104,5 +104,6 @@
   "connectAs.title": "%1 へ接続するユーザー:",
   "connectAs.placeholder": "ユーザー名…",
   "connectAs.quickUsers": "候補:",
-  "network.chooseUserTooltip": "%1 の SSH ユーザー名を選択（端末ごとに記憶）"
+  "network.chooseUserTooltip": "%1 の SSH ユーザー名を選択（端末ごとに記憶）",
+  "network.countSummary": "%1 オンライン · SSH %2件（スクロール可）"
 }

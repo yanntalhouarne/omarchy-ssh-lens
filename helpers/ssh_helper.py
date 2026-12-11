@@ -1700,11 +1700,21 @@ def cmd_network_scan(timeout_ms: int, bookmarks_json: str = "", token_path: str 
                 dev["port"] = bm.get("port") or dev["port"]
 
     # Concurrent SSH-2.0 banner check + best-effort reverse hostname lookup for unnamed IPs
-    timeout_sec = max(0.35, min(2.5, timeout_ms / 1000.0))
+    # Give VPN peers (ZeroTier/Tailscale) a slightly wider timeout so cold UDP path setup succeeds on first scan.
+    base_timeout_sec = max(0.45, min(2.5, timeout_ms / 1000.0))
+    vpn_timeout_sec = max(base_timeout_sec, 2.4)
     etc_hosts = _read_etc_hosts_map()
     if candidates:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=14) as ex:
-            probe_futs = {ex.submit(probe_ssh_banner, d["ip"], d["port"], timeout_sec): d for d in candidates}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+            probe_futs = {
+                ex.submit(
+                    probe_ssh_banner,
+                    d["ip"],
+                    d["port"],
+                    vpn_timeout_sec if d.get("source") in ("zerotier", "tailscale") else base_timeout_sec,
+                ): d
+                for d in candidates
+            }
             name_futs = {
                 ex.submit(_resolve_ip_hostname, d["ip"], d["source"], etc_hosts): d
                 for d in candidates
