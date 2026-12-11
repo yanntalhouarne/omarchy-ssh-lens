@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.yanntalhouarne.ssh-lens",
+  "name": "SSHLens",
+  "version": "1.0.0",
+  "author": "Yann Talhouarne",
+  "license": "MIT",
+  "description": "SSH host picker, live reachability, port-forward tunnels, ssh-agent status, and zero-password diagnostics for Omarchy",
+  "homepage": "https://github.com/yanntalhouarne/omarchy-ssh-lens",
+  "repository": "https://github.com/yanntalhouarne/omarchy-ssh-lens",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "SSHLens",
+    "description": "Search ~/.ssh/config hosts with live SSH banner latency, manage port-forward tunnels, inspect ssh-agent keys, and diagnose connection failures",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  },
+  "settings": {
+    "defaults": {
+      "favoriteHosts": "",
+      "lastHost": "",
+      "customBookmarks": "[]",
+      "customTunnels": "[]",
+      "defaultNetUser": "",
+      "probeTimeoutMs": 1200,
+      "showSessionPill": true
+    },
+    "schema": [
+      {
+        "key": "favoriteHosts",
+        "type": "string",
+        "label": "Starred hosts",
+        "description": "Pipe-separated host aliases pinned to the top of the Hosts tab.",
+        "defaultValue": ""
+      },
+      {
+        "key": "lastHost",
+        "type": "string",
+        "label": "Last connected host",
+        "description": "Most recently launched SSH target used by Resume Last and middle-click.",
+        "defaultValue": ""
+      },
+      {
+        "key": "customBookmarks",
+        "type": "string",
+        "label": "Saved quick bookmarks (JSON)",
+        "description": "Optional SSH host bookmarks stored inside SSHLens settings without modifying ~/.ssh/config.",
+        "defaultValue": "[]"
+      },
+      {
+        "key": "customTunnels",
+        "type": "string",
+        "label": "Saved port-forward tunnels (JSON)",
+        "description": "Reusable local, remote, and SOCKS5 SSH tunnel definitions.",
+        "defaultValue": "[]"
+      },
+      {
+        "key": "defaultNetUser",
+        "type": "string",
+        "label": "Default SSH user for discovered devices",
+        "description": "Username used when connecting to newly discovered ZeroTier, Tailscale, or LAN devices not yet in ~/.ssh/config. Leave empty to use your local username.",
+        "defaultValue": ""
+      },
+      {
+        "key": "probeTimeoutMs",
+        "type": "integer",
+        "label": "Reachability probe timeout (ms)",
+        "description": "TCP + SSH banner check timeout when the popup is opened.",
+        "defaultValue": 1200,
+        "min": 400,
+        "max": 4000
+      },
+      {
+        "key": "showSessionPill",
+        "type": "boolean",
+        "label": "Show active session pill in bar",
+        "description": "Expand the monochrome top-bar icon into an accent pill while local SSH sessions or tunnels are running.",
+        "defaultValue": true
+      }
+    ]
+  }
+}

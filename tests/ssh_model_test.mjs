@@ -1,0 +1,162 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import fs from "node:fs"
+import path from "node:path"
+import vm from "node:vm"
+import { fileURLToPath } from "node:url"
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const repoRoot = path.resolve(__dirname, "..")
+
+function loadModel() {
+  const src = fs.readFileSync(path.join(repoRoot, "SshModel.js"), "utf8").replace(/^\.pragma library\s*\n/, "")
+  const sandbox = { Math, Number, String, Boolean, Array, Object, JSON, isFinite, RegExp }
+  vm.createContext(sandbox)
+  vm.runInContext(src, sandbox, { filename: "SshModel.js" })
+  return sandbox
+}
+
+const M = loadModel()
+
+test("neutralizeMarkup escapes HTML/tracker payloads and strips control chars", () => {
+  const evil = '<img src="https://evil.invalid/x">\n\t<b>host & "quote"</b>'
+  const out = M.neutralizeMarkup(evil, 120)
+  assert.equal(out.includes("<"), false)
+  assert.equal(out.includes(">"), false)
+  assert.equal(out.includes("&lt;img"), true)
+  assert.equal(out.includes("\n"), false)
+})
+
+test("sanitizeHostTarget and buildSshTerminalArgs reject flag injection and bad targets", () => {
+  assert.equal(M.sanitizeHostTarget("-oProxyCommand=evil"), "")
+  assert.equal(M.sanitizeHostTarget("host;rm -rf /"), "")
+  assert.equal(M.sanitizeHostTarget("prod-api.internal"), "prod-api.internal")
+  assert.equal(M.sanitizeHostTarget("100.88.14.22"), "100.88.14.22")
+
+  assert.equal(M.buildSshTerminalArgs({ source: "config", alias: "-oProxyCommand=bad" }), null)
+
+  const cfgArgv = [...M.buildSshTerminalArgs({ source: "config", alias: "pve-lab" })]
+  assert.deepEqual(cfgArgv, ["xdg-terminal-exec", "ssh", "--", "pve-lab"])
+
+  const bmArgv = [...M.buildSshTerminalArgs({ source: "bookmark", hostname: "10.0.0.5", user: "ops", port: 2222, proxyJump: "bastion" })]
+  assert.deepEqual(bmArgv, ["xdg-terminal-exec", "ssh", "-l", "ops", "-p", "2222", "-J", "bastion", "--", "10.0.0.5"])
+})
+
+test("buildSftpLaunchArgs prefers GUI file manager when direct and falls back to terminal sftp", () => {
+  const gui = [...M.buildSftpLaunchArgs({ source: "config", alias: "lab", hostname: "192.168.1.10", user: "yann", port: 2222, proxyJump: "" }, "nautilus")]
+  assert.deepEqual(gui, ["nautilus", "sftp://yann@192.168.1.10:2222/"])
+
+  // ProxyJump hosts must fall back to CLI sftp so jump routing works
+  const jumpSftp = [...M.buildSftpLaunchArgs({ source: "config", alias: "db", hostname: "10.0.0.8", proxyJump: "bastion" }, "nautilus")]
+  assert.deepEqual(jumpSftp, ["xdg-terminal-exec", "sftp", "--", "db"])
+
+  // No GUI file manager -> terminal sftp
+  const cli = [...M.buildSftpLaunchArgs({ source: "config", alias: "lab", hostname: "192.168.1.10" }, "")]
+  assert.deepEqual(cli, ["xdg-terminal-exec", "sftp", "--", "lab"])
+})
+
+test("bookmarks and tunnels CRUD validate inputs and merge with live active tunnels", () => {
+  const badBm = M.addCustomBookmark("[]", { label: "Bad", host: "-oProxyCommand=x" })
+  assert.equal(badBm.ok, false)
+
+  const okBm = M.addCustomBookmark("[]", { label: "Homelab", host: "192.168.1.50", user: "yann", port: 22 })
+  assert.equal(okBm.ok, true)
+  assert.equal(M.parseCustomBookmarks(okBm.raw).length, 1)
+  assert.equal(M.parseCustomBookmarks(M.removeCustomBookmark(okBm.raw, okBm.id)).length, 0)
+
+  // Local tunnel must reject privileged port < 1024
+  assert.equal(M.addCustomTunnel("[]", { host: "pve", mode: "local", localPort: 80, remoteHost: "127.0.0.1", remotePort: 80 }).ok, false)
+
+  const okTun = M.addCustomTunnel("[]", { label: "Web UI", host: "pve", mode: "local", localPort: 8080, remoteHost: "127.0.0.1", remotePort: 8006 })
+  assert.equal(okTun.ok, true)
+  const parsedTuns = M.parseCustomTunnels(okTun.raw)
+  assert.equal(parsedTuns.length, 1)
+
+  const merged = [...M.mergeTunnelsWithActive([], parsedTuns, [
+    { pid: 9999, startTime: 12345, target: "pve", uptimeSec: 90, forwards: [{ mode: "local", localPort: 8080, remoteHost: "127.0.0.1", remotePort: 8006 }] }
+  ])]
+  assert.equal(merged.length, 1)
+  assert.equal(merged[0].running, true)
+  assert.equal(merged[0].pid, 9999)
+})
+
+test("filterAndSortHosts prioritizes starred, active, then online hosts", () => {
+  const demo = M.buildDemoState()
+  const favs = M.parseFavorites("cfg:build-box")
+  const all = [...M.filterAndSortHosts(demo.hosts, "", "all", favs)]
+  assert.equal(all[0].alias, "build-box") // starred comes first even if offline
+  assert.equal(all[1].alias, "db-internal") // active online alphabetically next
+
+  const filtered = [...M.filterAndSortHosts(demo.hosts, "100.88", "all", {})]
+  assert.equal(filtered.length, 1)
+  assert.equal(filtered[0].alias, "prod-api")
+})
+
+test("buildNetworkConnectArgs and filterNetworkDevices handle alias matching and flag injection safely", () => {
+  const demo = M.buildDemoState()
+  const all = [...M.filterNetworkDevices(demo.network.devices, "", "all", false)]
+  assert.equal(all.length, 4)
+  const ztSsh = [...M.filterNetworkDevices(demo.network.devices, "", "zerotier", true)]
+  assert.equal(ztSsh.length, 2)
+
+  // Matched ~/.ssh/config alias takes precedence
+  const matched = [...M.buildNetworkConnectArgs(demo.network.devices[0], "fallback")]
+  assert.deepEqual(matched, ["xdg-terminal-exec", "ssh", "--", "ha-coap"])
+
+  // Unmatched discovered IP uses fallback user
+  const direct = [...M.buildNetworkConnectArgs(demo.network.devices[1], "yann")]
+  assert.deepEqual(direct, ["xdg-terminal-exec", "ssh", "-l", "yann", "--", "10.243.254.15"])
+
+  // Reject malicious IP/flag injection
+  assert.equal(M.buildNetworkConnectArgs({ ip: "-oProxyCommand=evil" }, "yann"), null)
+})
+
+test("buildBarTooltip neutralizes dynamic values", () => {
+  const tip = M.buildBarTooltip([], [], 3, { title: "<b>SSHLens</b>", hint: "<img src='x'>" })
+  assert.equal(tip.includes("<b"), false)
+  assert.equal(tip.includes("<img"), false)
+  assert.equal(tip.includes("&lt;b&gt;"), true)
+})
+
+test("static QML safety audit: PlainText, neutralized tooltips, no Array.isArray on QVariantList, stdin-only wl-copy", () => {
+  const qmlFiles = ["BarWidget.qml", "SshPanelContent.qml", "SshLensIcon.qml", "PlainText.qml"]
+  for (const file of qmlFiles) {
+    const content = fs.readFileSync(path.join(repoRoot, file), "utf8")
+    if (file !== "PlainText.qml") {
+      assert.equal(/\bText\s*\{/.test(content), false, `${file} must use PlainText instead of raw Text`)
+      assert.equal(/Array\.isArray\s*\(/.test(content), false, `${file} must use Model.isList/Model.toArray instead of Array.isArray`)
+    } else {
+      assert.equal(content.includes("textFormat: Text.PlainText"), true)
+    }
+    for (const match of content.matchAll(/tooltipText\s*:\s*([^\n]+)/g)) {
+      const expr = match[1]
+      assert.equal(
+        expr.includes("Model.neutralizeMarkup(") || expr.includes("Model.buildBarTooltip("),
+        true,
+        `${file} tooltipText must neutralize markup: ${expr}`
+      )
+    }
+    assert.equal(/wl-copy["']\s*,\s*["']--["']\s*,/.test(content), false, `${file} must pass wl-copy data via stdin`)
+    assert.equal(/["']sh["']\s*,\s*["']-c["']/.test(content), false, `${file} must not invoke sh -c`)
+  }
+})
+
+test("i18n parity audit across all 7 locales and QML strings.t keys", () => {
+  const i18nDir = path.join(repoRoot, "i18n")
+  const en = JSON.parse(fs.readFileSync(path.join(i18nDir, "en.json"), "utf8"))
+  const enKeys = Object.keys(en).sort()
+
+  for (const file of ["BarWidget.qml", "SshPanelContent.qml"]) {
+    const content = fs.readFileSync(path.join(repoRoot, file), "utf8")
+    for (const match of content.matchAll(/strings\.t\(\s*"([^"]+)"\s*\)/g)) {
+      assert.equal(Object.prototype.hasOwnProperty.call(en, match[1]), true, `Missing key '${match[1]}' in en.json (${file})`)
+    }
+  }
+
+  const localeFiles = fs.readdirSync(i18nDir).filter((f) => f.endsWith(".json"))
+  assert.ok(localeFiles.length >= 7, "should ship at least 7 locale catalogs")
+  for (const lf of localeFiles) {
+    const cat = JSON.parse(fs.readFileSync(path.join(i18nDir, lf), "utf8"))
+    assert.deepEqual(Object.keys(cat).sort(), enKeys, `${lf} keys must match en.json`)
+  }
+})
