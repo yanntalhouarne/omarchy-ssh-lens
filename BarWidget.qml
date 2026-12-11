@@ -789,13 +789,14 @@ BarWidget {
     }
   }
 
-  // ==================== 3-TAB DASHBOARD POPUP ====================
-  PopupCard {
+  // ==================== 4-TAB KEYBOARD DASHBOARD PANEL ====================
+  KeyboardPanel {
     id: popup
     anchorItem: root
     bar: root.bar
     owner: root
     open: root.popupOpen
+    focusTarget: panel.defaultFocusTarget
     contentWidth: popup.fittedContentWidth(Style.space(544))
     contentHeight: popup.fittedContentHeight(panel.implicitHeight)
 

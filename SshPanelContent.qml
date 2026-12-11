@@ -88,6 +88,7 @@ Item {
 
   implicitWidth: Style.space(544)
   implicitHeight: mainCol.implicitHeight
+  readonly property alias defaultFocusTarget: keySink
 
   readonly property color fg: Commons.Color.popups.text
   readonly property color muted: Commons.Color.muted
@@ -148,8 +149,12 @@ Item {
       defaultUser: String(currentUser || "")
     }
     connectAsInput.text = String(currentUser || "")
-    connectAsInput.forceActiveFocus()
-    connectAsInput.selectAll()
+    Qt.callLater(function() {
+      if (popup.connectAsTarget !== null) {
+        connectAsInput.forceActiveFocus()
+        connectAsInput.selectAll()
+      }
+    })
   }
 
   function submitConnectAs(chosenUser) {
@@ -185,11 +190,14 @@ Item {
     if (open) {
       selectedIndex = 0
       armedDisconnectPid = 0
-      if (activeTab === "hosts" && !showAddBookmark) {
-        searchInput.forceActiveFocus()
-      } else {
-        keySink.forceActiveFocus()
-      }
+      Qt.callLater(function() {
+        if (!popup.open) return
+        if (popup.activeTab === "hosts" && !popup.showAddBookmark && popup.connectAsTarget === null) {
+          searchInput.forceActiveFocus()
+        } else {
+          keySink.forceActiveFocus()
+        }
+      })
     } else {
       _resetForms()
       searchQuery = ""
@@ -200,7 +208,9 @@ Item {
     armedDisconnectPid = 0
     connectAsTarget = null
     if (open && activeTab === "hosts" && !showAddBookmark) {
-      searchInput.forceActiveFocus()
+      Qt.callLater(function() {
+        if (popup.open && popup.activeTab === "hosts") searchInput.forceActiveFocus()
+      })
     }
   }
 
@@ -716,14 +726,22 @@ Item {
                 TextInput {
                   id: bmLabelInput
                   anchors.fill: parent
-                  anchors.margins: Style.space(5)
+                  leftPadding: Style.space(6)
+                  rightPadding: Style.space(6)
+                  verticalAlignment: TextInput.AlignVCenter
+                  selectByMouse: true
+                  activeFocusOnPress: true
                   color: popup.fg
+                  selectionColor: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.35)
+                  selectedTextColor: popup.fg
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   clip: true
                   PlainText {
                     visible: bmLabelInput.text === ""
                     anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: Style.space(6)
                     text: strings.t("bookmark.labelPlaceholder")
                     color: popup.muted
                     font.family: Style.font.family
@@ -742,14 +760,22 @@ Item {
                 TextInput {
                   id: bmHostInput
                   anchors.fill: parent
-                  anchors.margins: Style.space(5)
+                  leftPadding: Style.space(6)
+                  rightPadding: Style.space(6)
+                  verticalAlignment: TextInput.AlignVCenter
+                  selectByMouse: true
+                  activeFocusOnPress: true
                   color: popup.fg
+                  selectionColor: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.35)
+                  selectedTextColor: popup.fg
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   clip: true
                   PlainText {
                     visible: bmHostInput.text === ""
                     anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: Style.space(6)
                     text: strings.t("bookmark.hostPlaceholder")
                     color: popup.muted
                     font.family: Style.font.family
@@ -768,14 +794,22 @@ Item {
                 TextInput {
                   id: bmUserInput
                   anchors.fill: parent
-                  anchors.margins: Style.space(5)
+                  leftPadding: Style.space(6)
+                  rightPadding: Style.space(6)
+                  verticalAlignment: TextInput.AlignVCenter
+                  selectByMouse: true
+                  activeFocusOnPress: true
                   color: popup.fg
+                  selectionColor: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.35)
+                  selectedTextColor: popup.fg
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   clip: true
                   PlainText {
                     visible: bmUserInput.text === ""
                     anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: Style.space(6)
                     text: strings.t("bookmark.userPlaceholder")
                     color: popup.muted
                     font.family: Style.font.family
@@ -794,9 +828,15 @@ Item {
                 TextInput {
                   id: bmPortInput
                   anchors.fill: parent
-                  anchors.margins: Style.space(5)
+                  leftPadding: Style.space(6)
+                  rightPadding: Style.space(6)
+                  verticalAlignment: TextInput.AlignVCenter
+                  selectByMouse: true
+                  activeFocusOnPress: true
                   text: "22"
                   color: popup.fg
+                  selectionColor: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.35)
+                  selectedTextColor: popup.fg
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   clip: true
@@ -1823,14 +1863,22 @@ Item {
                 TextInput {
                   id: tunLabelInput
                   anchors.fill: parent
-                  anchors.margins: Style.space(5)
+                  leftPadding: Style.space(6)
+                  rightPadding: Style.space(6)
+                  verticalAlignment: TextInput.AlignVCenter
+                  selectByMouse: true
+                  activeFocusOnPress: true
                   color: popup.fg
+                  selectionColor: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.35)
+                  selectedTextColor: popup.fg
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   clip: true
                   PlainText {
                     visible: tunLabelInput.text === ""
                     anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: Style.space(6)
                     text: strings.t("tunnels.labelPlaceholder")
                     color: popup.muted
                     font.family: Style.font.family
@@ -1849,14 +1897,22 @@ Item {
                 TextInput {
                   id: tunHostInput
                   anchors.fill: parent
-                  anchors.margins: Style.space(5)
+                  leftPadding: Style.space(6)
+                  rightPadding: Style.space(6)
+                  verticalAlignment: TextInput.AlignVCenter
+                  selectByMouse: true
+                  activeFocusOnPress: true
                   color: popup.fg
+                  selectionColor: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.35)
+                  selectedTextColor: popup.fg
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   clip: true
                   PlainText {
                     visible: tunHostInput.text === ""
                     anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: Style.space(6)
                     text: strings.t("tunnels.hostPlaceholder")
                     color: popup.muted
                     font.family: Style.font.family
@@ -1875,9 +1931,15 @@ Item {
                 TextInput {
                   id: tunLocalPortInput
                   anchors.fill: parent
-                  anchors.margins: Style.space(5)
+                  leftPadding: Style.space(6)
+                  rightPadding: Style.space(6)
+                  verticalAlignment: TextInput.AlignVCenter
+                  selectByMouse: true
+                  activeFocusOnPress: true
                   text: popup.newTunMode === "dynamic" ? "1080" : "8080"
                   color: popup.fg
+                  selectionColor: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.35)
+                  selectedTextColor: popup.fg
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   clip: true
@@ -1895,9 +1957,15 @@ Item {
                 TextInput {
                   id: tunRemoteHostInput
                   anchors.fill: parent
-                  anchors.margins: Style.space(5)
+                  leftPadding: Style.space(6)
+                  rightPadding: Style.space(6)
+                  verticalAlignment: TextInput.AlignVCenter
+                  selectByMouse: true
+                  activeFocusOnPress: true
                   text: "127.0.0.1"
                   color: popup.fg
+                  selectionColor: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.35)
+                  selectedTextColor: popup.fg
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   clip: true
@@ -1915,9 +1983,15 @@ Item {
                 TextInput {
                   id: tunRemotePortInput
                   anchors.fill: parent
-                  anchors.margins: Style.space(5)
+                  leftPadding: Style.space(6)
+                  rightPadding: Style.space(6)
+                  verticalAlignment: TextInput.AlignVCenter
+                  selectByMouse: true
+                  activeFocusOnPress: true
                   text: "8080"
                   color: popup.fg
+                  selectionColor: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.35)
+                  selectedTextColor: popup.fg
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   clip: true
