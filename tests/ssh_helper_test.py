@@ -223,6 +223,42 @@ class SshHelperTest(unittest.TestCase):
         }))
         self.assertEqual(ports, {"10.243.120.130": 2222})
 
+    def test_zt_token_private_file_safety_and_redirect_blocking(self) -> None:
+        import urllib.error
+        import urllib.request
+
+        tok = "AbCdEfGhIjKlMnOpQrStUvWxYz012345"
+        with tempfile.TemporaryDirectory() as td:
+            tpath = os.path.join(td, "zerotier.token")
+            SH._write_zt_token(tok, token_path=tpath)
+            self.assertEqual(stat.S_IMODE(os.stat(tpath).st_mode), 0o600)
+            self.assertEqual(SH._read_zt_token(token_path=tpath), tok)
+
+            # Group/world-readable token file must be refused
+            os.chmod(tpath, 0o644)
+            self.assertEqual(SH._read_zt_token(token_path=tpath), "")
+            os.chmod(tpath, 0o600)
+
+            # Symlink target must be refused on read
+            link = os.path.join(td, "link.token")
+            os.symlink(tpath, link)
+            self.assertEqual(SH._read_zt_token(token_path=link), "")
+
+            # Symlinked parent directory must be refused on write
+            real_sub = os.path.join(td, "real")
+            os.mkdir(real_sub, 0o700)
+            sym_sub = os.path.join(td, "sym")
+            os.symlink(real_sub, sym_sub)
+            with self.assertRaises(OSError):
+                SH._write_zt_token(tok, token_path=os.path.join(sym_sub, "zerotier.token"))
+
+        # Redirect handler must refuse 302 so Authorization header cannot leak
+        handler = SH._NoRedirectHandler()
+        req = urllib.request.Request("https://api.zerotier.com/api/v1/network")
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/steal")
+        self.assertEqual(ctx.exception.code, 302)
+
     def test_live_cli_status_and_invalid_tunnel_rejected(self) -> None:
         res = subprocess.run(
             [sys.executable, "-B", str(HELPER_PATH), "status"],

@@ -35,6 +35,7 @@ import ssl
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -1284,36 +1285,82 @@ def disconnect_ssh_pid(
 
 
 def _read_zt_token(token_path: str = ZT_TOKEN_PATH) -> str:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        with open(token_path, "r", encoding="utf-8") as f:
+        fd = os.open(token_path, flags)
+    except OSError:
+        return ""
+    try:
+        st = os.fstat(fd)
+        if (
+            not stat.S_ISREG(st.st_mode)
+            or st.st_uid != os.getuid()
+            or (st.st_mode & 0o077) != 0
+            or st.st_size > 4096
+        ):
+            return ""
+        with os.fdopen(fd, "r", encoding="utf-8") as f:
+            fd = -1
             tok = f.read(256).strip()
             return tok if ZT_TOKEN_RE.match(tok) else ""
     except OSError:
         return ""
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def _write_zt_token(token: str, token_path: str = ZT_TOKEN_PATH) -> None:
-    d = os.path.dirname(token_path)
+    d = os.path.dirname(token_path) or "."
+    if os.path.islink(d):
+        raise OSError("Refusing to write token into a symlinked directory.")
     os.makedirs(d, mode=0o700, exist_ok=True)
+    pst = os.lstat(d)
+    if not stat.S_ISDIR(pst.st_mode) or pst.st_uid != os.getuid():
+        raise OSError("Refusing to write token into an untrusted directory.")
     try:
         os.chmod(d, 0o700)
     except OSError:
         pass
-    tmp = f"{token_path}.tmp.{os.getpid()}"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd, tmp = tempfile.mkstemp(prefix=".zt-tok-", suffix=".tmp", dir=d)
     try:
+        os.fchmod(fd, 0o600)
         os.write(fd, (token + "\n").encode("utf-8"))
-    finally:
+        os.fsync(fd)
         os.close(fd)
-    os.replace(tmp, token_path)
-    try:
-        os.chmod(token_path, 0o600)
-    except OSError:
-        pass
+        fd = -1
+        os.replace(tmp, token_path)
+    except Exception:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse all HTTP redirects so Authorization headers can never leave api.zerotier.com."""
+
+    def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            "Redirects are disabled for authenticated ZeroTier API requests.",
+            headers,
+            fp,
+        )
 
 
 def _zt_api_get_json(path: str, token: str, timeout: float = 5.0) -> tuple[Any, str]:
-    """Fixed HTTPS GET against ZeroTier Central API with strict TLS verification."""
+    """Fixed HTTPS GET against ZeroTier Central API with strict TLS verification and no redirects."""
     if not path.startswith("/"):
         return None, "Invalid API path."
     url = ZT_API_BASE + path
@@ -1327,13 +1374,30 @@ def _zt_api_get_json(path: str, token: str, timeout: float = 5.0) -> tuple[Any, 
         method="GET",
     )
     ctx = ssl.create_default_context()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ctx),
+        _NoRedirectHandler(),
+    )
+    deadline = time.monotonic() + max(0.5, float(timeout))
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-            raw = resp.read(MAX_ZT_RESPONSE_BYTES + 1)
-            if len(raw) > MAX_ZT_RESPONSE_BYTES:
-                return None, "ZeroTier API response exceeded size limit."
-            return json.loads(raw.decode("utf-8", errors="replace")), ""
+        with opener.open(req, timeout=timeout) as resp:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                if time.monotonic() >= deadline:
+                    return None, "ZeroTier API request timed out."
+                want = min(16384, MAX_ZT_RESPONSE_BYTES + 1 - total)
+                part = resp.read(want)
+                if not part:
+                    break
+                total += len(part)
+                if total > MAX_ZT_RESPONSE_BYTES:
+                    return None, "ZeroTier API response exceeded size limit."
+                chunks.append(part)
+            return json.loads(b"".join(chunks).decode("utf-8", errors="replace")), ""
     except urllib.error.HTTPError as exc:
+        if exc.code in (301, 302, 303, 307, 308):
+            return None, "ZeroTier API redirect refused for token safety."
         if exc.code in (401, 403):
             return None, "ZeroTier API token was rejected (check token at my.zerotier.com)."
         return None, f"ZeroTier API HTTP {exc.code}."
