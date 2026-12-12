@@ -1285,19 +1285,22 @@ def disconnect_ssh_pid(
 
 
 def _read_zt_token(token_path: str = ZT_TOKEN_PATH) -> str:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(token_path, flags)
     except OSError:
         return ""
     try:
         st = os.fstat(fd)
-        if (
-            not stat.S_ISREG(st.st_mode)
-            or st.st_uid != os.getuid()
-            or (st.st_mode & 0o077) != 0
-            or st.st_size > 4096
-        ):
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_size > 4096:
+            return ""
+        if (st.st_mode & 0o077) != 0:
+            # Immediately lock down insecure legacy token permissions on disk and refuse
+            # to reuse a potentially exposed credential until replaced.
+            try:
+                os.fchmod(fd, 0o600)
+            except OSError:
+                pass
             return ""
         with os.fdopen(fd, "r", encoding="utf-8") as f:
             fd = -1

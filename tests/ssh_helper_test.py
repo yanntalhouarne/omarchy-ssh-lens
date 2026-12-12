@@ -234,10 +234,15 @@ class SshHelperTest(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(os.stat(tpath).st_mode), 0o600)
             self.assertEqual(SH._read_zt_token(token_path=tpath), tok)
 
-            # Group/world-readable token file must be refused
+            # Group/world-readable token file must be refused AND immediately tightened to 0600
             os.chmod(tpath, 0o644)
             self.assertEqual(SH._read_zt_token(token_path=tpath), "")
-            os.chmod(tpath, 0o600)
+            self.assertEqual(stat.S_IMODE(os.stat(tpath).st_mode), 0o600)
+
+            # Named pipe (FIFO) at token path must NOT block and must be rejected
+            fifo = os.path.join(td, "fifo.token")
+            os.mkfifo(fifo, 0o600)
+            self.assertEqual(SH._read_zt_token(token_path=fifo), "")
 
             # Symlink target must be refused on read
             link = os.path.join(td, "link.token")
